@@ -78,7 +78,11 @@ export async function readJobs(directory,limit=20){
 export function normalizeQuota(value={},observedAt=null){
   const used=number(value.usedPercent),remaining=number(value.remainingPercent);
   const windows=Array.isArray(value.windows)?value.windows.filter(w=>text(w?.id)&&text(w?.label)&&number(w?.usedPercent)!==null).map(w=>({id:w.id,label:w.label,usedPercent:w.usedPercent,remainingPercent:number(w.remainingPercent),resetsAt:timestamp(w.resetsAt)})):[];
-  return {state:['available','exhausted','unknown'].includes(value.state)?value.state:'unknown',source:text(value.source)??'unavailable',usedPercent:used,remainingPercent:remaining,resetsAt:timestamp(value.resetsAt),retryAfter:timestamp(value.retryAfter),limitKind:['quota_exhausted','rate_limited'].includes(value.limitKind)?value.limitKind:null,observedAt:timestamp(value.observedAt??observedAt),stale:value.stale===true,selectedWindow:text(value.selectedWindow),windows,unavailableReason:value.unavailableReason==='missing_percentage'?'missing_percentage':null,note:text(value.note)};
+  const raw=value.credits;
+  const credits=typeof raw?.hasCredits==='boolean'&&typeof raw?.unlimited==='boolean'
+    ? {hasCredits:raw.hasCredits,unlimited:raw.unlimited,balance:typeof raw.balance==='string'&&/^\d{1,32}(?:\.\d{1,32})?$/.test(raw.balance)?raw.balance:null}
+    : null;
+  return {...(credits?{credits,creditFallback:value.creditFallback===true}:{}),state:['available','exhausted','unknown'].includes(value.state)?value.state:'unknown',source:text(value.source)??'unavailable',usedPercent:used,remainingPercent:remaining,resetsAt:timestamp(value.resetsAt),retryAfter:timestamp(value.retryAfter),limitKind:['quota_exhausted','rate_limited'].includes(value.limitKind)?value.limitKind:null,observedAt:timestamp(value.observedAt??observedAt),stale:value.stale===true,selectedWindow:text(value.selectedWindow),windows,unavailableReason:value.unavailableReason==='missing_percentage'?'missing_percentage':null,note:text(value.note)};
 }
 /** Pure read of runtime cache; never acquire locks or migrate/write gateway files. */
 export async function readRuntimeQuota(file,provider,now=Date.now()){

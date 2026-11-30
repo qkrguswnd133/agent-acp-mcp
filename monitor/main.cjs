@@ -300,6 +300,13 @@ async function runSmoke(){
     openPanel('claude');await new Promise(r=>setTimeout(r,60));
     assert.match(await panel.webContents.executeJavaScript("document.querySelector('[data-window=seven_day_fable]').innerText"),/0% 사용/);
     fs.writeFileSync(path.join(out,'fable-detail.png'),await captureReady(panel));
+    assert.equal(await panel.webContents.executeJavaScript("document.querySelector('#credit-row').hidden"),true);
+    state.snapshot.providers[2].quota.credits={balance:'1234.750000',hasCredits:true,unlimited:false};
+    state.snapshot.providers[2].quota.creditFallback=true;
+    broadcast();openPanel('codex');await new Promise(r=>setTimeout(r,60));
+    assert.equal(await panel.webContents.executeJavaScript("document.querySelector('#credit-balance').innerText"),'1,234.75 · 크레딧 사용 가능');
+    assert.match(await bar.webContents.executeJavaScript("document.querySelector('[data-agent=codex]').title"),/1,234.75/);
+    openPanel('claude');
     for(const p of state.snapshot.providers){const model={grok:'grok-4.7',claude:'claude-sonnet-5-5',codex:'gpt-6-astra'}[p.provider];p.lastRun={jobId:'fixture',at:now,sessionId:'fixture-thread',turnId:'fixture-turn',selection:{model:{value:model,source:'parent'},effort:{value:'high',source:'parent'}},observation:{model:{value:model,source:'fixture',verified:true},effort:{value:'high',source:'fixture',verified:true}},executionSpeed:{requested:'standard',settingSource:'default',effective:p.provider==='codex'?'standard':null,effectiveVerified:p.provider==='codex',effectiveSource:'app_server.thread/start',threadId:'fixture-thread',turnId:'fixture-turn'}};}
     broadcast();
     for(const provider of ['grok','claude','codex']){

@@ -1,5 +1,9 @@
 # Agent ACP MCP
 
+## 2.10.0 Codex 크레딧
+
+구독 한도를 소진해도 Codex 계정에 사용 가능한 크레딧이 확인되면 Gateway에서 위임할 수 있습니다. 차감은 로그인된 Codex CLI가 처리합니다. Monitor의 Codex 상세보기와 상단 바 툴팁에서 남은 크레딧을 확인할 수 있습니다.
+
 ## 2.9.2 Windows Codex CLI 업데이트 수정
 
 Gateway 2.9.1이 공식 Codex 네이티브 설치기에 Windows 플랫폼 정보를 전달합니다. Monitor에서 CLI 업데이트를 다시 시도할 수 있습니다.

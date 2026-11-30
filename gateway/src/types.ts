@@ -28,6 +28,8 @@ export interface RunHooks {
 }
 
 export interface QuotaStatus {
+  credits?: {hasCredits:boolean; unlimited:boolean; balance:string|null};
+  creditFallback?: boolean;
   state: QuotaState;
   source: string;
   usedPercent?: number;

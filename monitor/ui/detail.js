@@ -4,6 +4,8 @@ const $=id=>document.getElementById(id);
 function timestamp(value){if(typeof value==='number')return value<1e11?value*1000:value;return Date.parse(value);}
 function formatTime(value){const time=timestamp(value);return Number.isFinite(time)?new Date(time).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'확인 불가';}
 function render(){const p=state.snapshot?.providers?.find(p=>p.provider===selected);const q=p?.quota??{};const valid=typeof q.usedPercent==='number'&&Number.isFinite(q.usedPercent);const stale=!!state.error||q.stale||state.snapshot?.generatedAt&&Date.now()-Date.parse(state.snapshot.generatedAt)>150000;
+  $('credit-row').hidden=selected!=='codex';
+  $('credit-balance').textContent=selected==='codex'?codexCreditLabel(q,p?.authenticated,stale):'';
   document.documentElement.dataset.provider=selected;
   document.documentElement.dataset.usage=stale?'stale':q.state==='exhausted'?'limited':!valid?'unknown':q.usedPercent>=90?'limited':q.usedPercent>=70?'warning':'ready';
   const missing=q.unavailableReason==='missing_percentage';

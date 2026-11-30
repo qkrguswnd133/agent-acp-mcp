@@ -20,6 +20,7 @@ function render(state){const pin=document.querySelector('#pin');pin.setAttribute
   const highest=windows.length?Math.max(...windows.map(w=>w.usedPercent).filter(validPercent)):quota.usedPercent;
   button.dataset.state=old?'stale':!provider?'loading':provider.enabled===false?'disabled':provider.available===false||provider.authenticated===false?'error':quota.state==='exhausted'?'limited':tone(highest,unavailable);
   button.title=`${button.dataset.agent} · ${descriptions.join(' / ')}${old?' · 마지막 확인값':''}`;
+  if(button.dataset.agent==='codex')button.title+='\n남은 크레딧: '+codexCreditLabel(quota,provider?.authenticated,old);
 }}
 for(const button of buttons){const open=()=>window.monitor.open(button.dataset.agent);button.addEventListener('mouseenter',open);button.addEventListener('focus',open);button.addEventListener('click',open);}
 window.monitor.onState(render);window.monitor.onProvider(provider=>buttons.forEach(b=>b.classList.toggle('active',b.dataset.agent===provider)));window.monitor.state().then(render);document.querySelector('#menu').addEventListener('click',()=>window.monitor.menu());document.addEventListener('keydown',event=>{if(event.key==='Escape')window.monitor.close();});

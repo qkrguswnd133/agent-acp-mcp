@@ -63,12 +63,30 @@ export async function resolveCodexExecutable():Promise<string|undefined>{
  return undefined;
 }
 function finiteNumber(value:unknown):number|undefined{return typeof value==='number'&&Number.isFinite(value)?value:undefined;}
+function codexCredits(raw:any):QuotaStatus['credits']{
+ if(typeof raw?.hasCredits!=='boolean'||typeof raw.unlimited!=='boolean')return undefined;
+ const balance=raw.balance??null;
+ // Keep the decimal representation: a credit is not a token or a currency amount.
+ if(balance!==null&&(typeof balance!=='string'||balance.length>64||!/^\d+(?:\.\d+)?$/.test(balance)))return undefined;
+ return {hasCredits:raw.hasCredits,unlimited:raw.unlimited,balance};
+}
+function runtimeBlockedQuota(block:QuotaStatus,snapshot:QuotaStatus):QuotaStatus{
+ return {...snapshot,...block,creditFallback:false};
+}
 export function quotaFromRateLimits(value:any):QuotaStatus{
  const result=value?.rateLimitsByLimitId?.codex??value?.rateLimits??value;const windows=[result?.primary,result?.secondary].filter(Boolean);
  const usageWindows=windows.flatMap((window:any)=>{const usedPercent=finiteNumber(window?.usedPercent);return usedPercent===undefined?[]:[{usedPercent,resetsAt:finiteNumber(window?.resetsAt)}];});
  const selected=usageWindows.reduce<{usedPercent:number;resetsAt?:number}|undefined>((highest,window)=>!highest||window.usedPercent>highest.usedPercent?window:highest,undefined);
- const exhaustedWindows=usageWindows.filter(window=>window.usedPercent>=100);const reached=!!result?.rateLimitReachedType||value?.ordinaryUsageAllowed===false||exhaustedWindows.length>0;
- const knownAvailable=value?.ordinaryUsageAllowed===true||selected!==undefined;const state=reached?'exhausted':knownAvailable?'available':'unknown';
+ const exhaustedWindows=usageWindows.filter(window=>window.usedPercent>=100);
+ const reason=result?.rateLimitReachedType;
+ const reached=!!reason||value?.ordinaryUsageAllowed===false||exhaustedWindows.length>0;
+ const spendLimit=result?.individualLimit;
+ const spendBlocked=result?.spendControlReached===true|| (spendLimit!=null && (finiteNumber(spendLimit.remainingPercent)??0)<=0);
+ const credits=result?.limitId==null||result.limitId==='codex'?codexCredits(result?.credits):undefined;
+ const canSpend=credits?.unlimited===true||(credits?.hasCredits===true&&(credits.balance===null||/[1-9]/.test(credits.balance)));
+ const creditFallback=reached&&!spendBlocked&&(reason==null||reason==='rate_limit_reached')&&canSpend;
+ const knownAvailable=value?.ordinaryUsageAllowed===true||selected!==undefined;
+ const state=spendBlocked||(reached&&!creditFallback)?'exhausted':creditFallback||knownAvailable?'available':'unknown';
  let resetsAt=selected?.resetsAt;let note=result?.rateLimitReachedType?String(result.rateLimitReachedType):undefined;
  if(exhaustedWindows.length>1){const latest=exhaustedWindows.reduce<{usedPercent:number;resetsAt?:number}|undefined>((latest,window)=>window.resetsAt!==undefined&&(!latest||latest.resetsAt===undefined||window.resetsAt>latest.resetsAt)?window:latest,undefined);if(latest?.resetsAt!==undefined)resetsAt=latest.resetsAt;note=[note,latest?.resetsAt!==undefined?'multiple quota windows exhausted; resetsAt is the latest known exhausted-window reset.':'multiple quota windows exhausted; no exhausted-window reset is available.'].filter(Boolean).join(' ');}
  const quotaWindows=windows.flatMap((window:any)=>{
@@ -77,7 +95,7 @@ export function quotaFromRateLimits(value:any):QuotaStatus{
   const reset=finiteNumber(window?.resetsAt);const date=reset===undefined?null:new Date(reset*1000);
   return [{id:duration===300?'five_hour':'seven_day',label:duration===300?'5시간':'주간',usedPercent,remainingPercent:Math.max(0,100-usedPercent),resetsAt:date&&Number.isFinite(date.getTime())?date.toISOString():null}];
  });
- return {state,source:'codex_app_server',usedPercent:selected?.usedPercent,remainingPercent:selected?Math.max(0,100-selected.usedPercent):undefined,resetsAt,note,...(quotaWindows.length?{windows:quotaWindows}:{})};
+ return {state,source:'codex_app_server',creditFallback,...(credits?{credits}:{}),usedPercent:selected?.usedPercent,remainingPercent:selected?Math.max(0,100-selected.usedPercent):undefined,resetsAt,note,...(quotaWindows.length?{windows:quotaWindows}:{})};
 }
 function eventError(event:any,item:any){const value=event?.error??item?.error??event?.message??item?.message;if(typeof value==='string'&&value.trim())return value.trim();if(value&&typeof value==='object'){const message=value.message??value.detail??value.code;if(typeof message==='string'&&message.trim())return message.trim();return JSON.stringify(value);}return `Codex reported ${String(event?.type??item?.type??'an error')}`;}
 function interruptionKind(timedOut:boolean,signal?:AbortSignal):string|undefined{
@@ -135,7 +153,7 @@ export class CodexProvider implements ProviderAdapter{
   const limitNewerThanCachedStatus=statusCache?await quota.needsRefresh('codex',statusCache.at):false;
   // A live runtime block wins over the app-server value, including an older
   // in-process status cache. Once it expires, do a fresh authoritative read.
-  if(runtimeBlock){observedRuntimeBlock=true;if(!force&&statusCache&&Date.now()-statusCache.at<60_000)return {...statusCache.value,quota:runtimeQuota};}
+  if(runtimeBlock){observedRuntimeBlock=true;if(!force&&statusCache&&Date.now()-statusCache.at<60_000)return {...statusCache.value,quota:runtimeBlockedQuota(runtimeQuota,statusCache.value.quota)};}
   const refreshAfterRuntimeBlock=observedRuntimeBlock&&!runtimeBlock;
   if(refreshAfterRuntimeBlock||limitNewerThanCachedStatus){observedRuntimeBlock=false;statusCache=undefined;}
   if(!force&&!refreshAfterRuntimeBlock&&!limitNewerThanCachedStatus&&statusCache&&Date.now()-statusCache.at<60_000&&statusCache.value.quota.source!=='runtime_limit_error')return statusCache.value;
@@ -153,7 +171,7 @@ export class CodexProvider implements ProviderAdapter{
   const latestRuntimeBlock=latestRuntimeQuota?.state==='exhausted'&&latestRuntimeQuota.source==='runtime_limit_error';
   if(latestRuntimeBlock)observedRuntimeBlock=true;
   const account=accountStatus(!authenticated?false:observedAccount?.account===null?false:observedAccount?.account?.type==='chatgpt'?true:'unknown',{email:observedAccount?.account?.email},'codex_app_server_account');
-  const value={provider:'codex' as const,enabled:true,available:version.code===0,authenticated,subscriptionAuth,account,version:(version.stdout||version.stderr).trim()||'unavailable',modelPolicy:modelPolicy('codex'),effortPolicy:effortPolicy('codex'),quota:latestRuntimeBlock?latestRuntimeQuota:q,reason:version.code===0?undefined:'Codex CLI version check failed'};statusCache={at:Date.now(),value};return value;
+  const value={provider:'codex' as const,enabled:true,available:version.code===0,authenticated,subscriptionAuth,account,version:(version.stdout||version.stderr).trim()||'unavailable',modelPolicy:modelPolicy('codex'),effortPolicy:effortPolicy('codex'),quota:latestRuntimeBlock?runtimeBlockedQuota(latestRuntimeQuota,q):q,reason:version.code===0?undefined:'Codex CLI version check failed'};statusCache={at:Date.now(),value};return value;
  }
  async models(force=false){
   if(!providerEnabled('codex'))return unavailableCatalog('codex','Provider disabled.');
