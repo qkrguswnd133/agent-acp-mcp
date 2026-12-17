@@ -7,7 +7,7 @@ import {home, resolveExecutable, safeChildEnv, launchInvocation, type LaunchComm
 import {findNodeRuntime, resolveNpmLaunch} from './npm-launch.js';
 import {resolveClaudeExecutable, claudeNpmPackage} from './claude-launch.js';
 import {resolveCodexExecutable, codexNpmPackage} from './providers/codex.js';
-import {grokNpmPackage, executable as grokExecutable} from './runtime.js';
+import {grokNpmPackage} from './runtime.js';
 import type {ProviderName} from './types.js';
 
 const packages={claude:claudeNpmPackage,codex:codexNpmPackage,grok:grokNpmPackage};
@@ -99,7 +99,7 @@ async function npmTarget(provider:ProviderName,selected:string,real:string,launc
  return {path:selected,real,launch,method:'npm',prefix,packageVersion:manifest.version,packageRoot:realRoot,npm:await npmLaunch(prefix),processPaths};
 }
 async function resolveTarget(provider:ProviderName):Promise<Target|null>{
- const selected=provider==='codex'?await resolveCodexExecutable():provider==='claude'?await resolveClaudeExecutable({explicit:process.env.CLAUDE_CLI}):grokExecutable;
+ const selected=provider==='codex'?await resolveCodexExecutable():provider==='claude'?await resolveClaudeExecutable({explicit:process.env.CLAUDE_CLI}):(process.env.GROK_CLI||canonicalGrok);
  if(!selected||!await present(selected))return null;
  const chosen=path.resolve(selected),real=await fs.realpath(chosen),launch=await resolveNpmLaunch(chosen,packages[provider]);
  const base={path:chosen,real,launch,processPaths:[chosen,real]};
@@ -200,6 +200,7 @@ export function createCliProviderUpdates(deps:Dependencies=defaults){
  async function prepare(provider:ProviderName){
    const row:CliInspection={provider,path:null,method:'unknown',currentVersion:null,latestVersion:null,status:'missing'};
    let target:Target|null=null,update:LaunchCommand|null=null,args:string[]=[];
+   let stage='실행 경로 확인';
    try{
      target=await deps.resolve(provider);
      if(!target)return {row,target,update,args};
@@ -213,8 +214,10 @@ export function createCliProviderUpdates(deps:Dependencies=defaults){
        row.currentVersion=fromOutput(provider,await deps.run(target.launch,['--version']).catch(()=>''));
        return manual('Codex Desktop에서 앱을 업데이트하세요.');
      }
+     stage='설치 버전 조회';
      row.currentVersion=fromOutput(provider,await deps.run(target.launch,['--version']));
      if(!row.currentVersion)return manual('CLI 버전을 확인할 수 없습니다. 설치에 사용한 도구로 업데이트하세요.');
+     stage='업데이트 채널 조회';
      let channel=provider==='claude'?await claudeChannel():'latest',grokCheck:ReturnType<typeof parseCheck>|undefined;
      if(provider==='grok'){
        // Older CLI parsers could ignore unknown update flags. Check the read-only help first.
@@ -234,6 +237,7 @@ export function createCliProviderUpdates(deps:Dependencies=defaults){
        if(!target.prefix||!target.packageRoot||!target.npm||target.packageVersion!==row.currentVersion)return manual('npm 설치 정보와 실행 버전을 확인한 뒤 같은 prefix에서 업데이트하세요.');
        if(!await writable(target.packageRoot)||!await writable(path.dirname(target.packageRoot)))return manual('npm 설치 폴더에 쓰기 권한이 필요합니다. 설치 관리자에서 업데이트하세요.');
        const pkg=packages[provider].name,registry='https://registry.npmjs.org/';
+       stage='npm 최신 버전 조회';
        const tags=JSON.parse(await deps.metadata(registry+'-/package/'+encodeURIComponent(pkg)+'/dist-tags'));
        row.latestVersion=version(tags[channel]);
        update=target.npm;
@@ -249,6 +253,7 @@ export function createCliProviderUpdates(deps:Dependencies=defaults){
        }else{
          const help=await deps.run(target.launch,['--help']);
          if(!/^\s*update(?:\|upgrade)?\s+/mi.test(help))return manual('현재 CLI가 비대화형 update 명령을 제공하지 않습니다.');
+         stage='공식 배포 버전 조회';
          if(provider==='claude'){
            row.latestVersion=version((await deps.metadata('https://downloads.claude.ai/claude-code-releases/'+channel)).trim());
          }else{
@@ -260,7 +265,14 @@ export function createCliProviderUpdates(deps:Dependencies=defaults){
      }
      if(!row.latestVersion||channel!=='alpha'&&row.latestVersion.includes('-'))throw Error();
      row.status=compare(row.latestVersion,row.currentVersion)>0?'available':'current';
-   }catch{row.status='error';row.message='버전 또는 공식 배포 정보를 확인할 수 없습니다. 다시 확인하세요.';}
+   }catch(error){
+     const code=(error as NodeJS.ErrnoException)?.code;
+     const hint=code==='EPERM'||code==='EACCES'?'접근 권한을 확인하세요.':
+       code==='ENOENT'?'실행 파일을 찾을 수 없습니다.':
+       error instanceof Error&&error.name==='TimeoutError'?'응답 시간이 초과되었습니다.':'다시 확인하세요.';
+     row.status='error';
+     row.message=provider+' '+stage+' 실패. '+hint;
+   }
    return {row,target,update,args};
  }
  async function inspectCli(provider:ProviderName):Promise<CliInspection>{return (await prepare(provider)).row;}

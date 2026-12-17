@@ -8,6 +8,7 @@ export const claudeNpmPackage:OfficialNpmPackage={name:officialClaudePackage,bin
 
 export interface ClaudeLaunchOptions extends NpmLaunchOptions {
   explicit?:string;
+  executablePath?:string;
   candidates?:string[];
   names?:string[];
 }
@@ -28,7 +29,7 @@ export async function resolveClaudeLaunch(options:ClaudeLaunchOptions={}):Promis
 }
 export function resolveClaudeExecutable(options:ClaudeLaunchOptions={}){
   const platform=options.platform??process.platform;
-  return resolveExecutable(options.explicit,options.names??['claude'],options.candidates??defaultClaudeCandidates(platform));
+  return resolveExecutable(options.explicit,options.names??['claude'],options.candidates??defaultClaudeCandidates(platform),options.executablePath);
 }
 
 /** Returns undefined when the shim is not beside the official package. */

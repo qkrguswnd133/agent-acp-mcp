@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {executeCli,parseCliArgs} from '../src/cli-update-command.js';
 import type {CliInspection} from '../src/cli-update-providers.js';
 import type {ProviderName} from '../src/types.js';
-import {cliHostPaths,loadCliEnvironment,savedCliConfiguration} from '../src/cli-update-environment.js';
+import {cliHostPaths,loadCliEnvironment,savedCliConfiguration,liveCliHosts,hostConflicts} from '../src/cli-update-environment.js';
 import {processIdentityAsync} from '../src/process-identity.js';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -87,13 +87,38 @@ test('verified live hosts override the caller and ambiguous contexts cannot sele
  };
  const basePath=process.env.PATH!;
  const binary=path.join(dir,'codex');
+ await fs.writeFile(binary,'fixture');await fs.writeFile(path.join(dir,'other'),'fixture');
  process.env.CODEX_CLI=path.join(dir,'other');
  await host(process.pid,{PATH:basePath,CODEX_CLI:binary});
  assert.equal((await loadCliEnvironment(dir,state)).size,0);assert.equal(process.env.CODEX_CLI,binary);
  await host(child.pid!,{PATH:basePath+path.delimiter+dir,CODEX_CLI:binary});
- assert.deepEqual(await loadCliEnvironment(dir,state),new Set(['grok','claude']));
- await host(child.pid!,{PATH:basePath,CODEX_CLI:path.join(dir,'other')});
- assert.deepEqual(await loadCliEnvironment(dir,state),new Set(['codex']));
- await host(child.pid!,{PATH:basePath,CODEX_CLI:path.join(dir,'other')},Promise.resolve('stale-generation'));
  assert.equal((await loadCliEnvironment(dir,state)).size,0);
+ await host(child.pid!,{PATH:basePath,CODEX_CLI:path.join(dir,'other')});
+ assert.deepEqual([...(await loadCliEnvironment(dir,state)).keys()],['codex']);
+ await host(child.pid!,{PATH:basePath,CODEX_CLI:path.join(dir,'other')},Promise.resolve(process.platform==='win32'?'638700000000000000':'stale-generation'));
+ assert.equal((await loadCliEnvironment(dir,state)).size,0);
+});
+
+test('one Windows inventory excludes absent and reused service PIDs before any permission probe',async()=>{
+  const startIdentity='638713456789000000';
+  const row=(pid:number,creationKey:string|null)=>({pid,creationKey,imageName:'svchost.exe',createdAt:null,observedAt:''});
+  const records=[1,2,3].map(pid=>({pid,startIdentity,cliPaths:{PATH:'host'+pid}}));
+  let scans=0;
+  const live=await liveCliHosts(records,'win32',async()=>{
+    scans++;
+    return {complete:true,observedAt:'',processes:[row(1,'windows:638713456789000010'),row(3,'windows:'+startIdentity)]};
+  });
+  assert.deepEqual(live,[{PATH:'host3'}]);assert.equal(scans,1);
+  await assert.rejects(liveCliHosts(records,'win32',async()=>({complete:true,observedAt:'',processes:[row(1,null)]})),/IDENTITY_UNKNOWN/);
+  await assert.rejects(liveCliHosts(records,'win32',async()=>({complete:false,observedAt:'',processes:[]})),/INVENTORY_UNAVAILABLE/);
+});
+test('different host PATHs compare resolved files independently and isolate provider errors',async()=>{
+  const hosts=[{PATH:'one'},{PATH:'two'}];
+  const conflicts=await hostConflicts(hosts,async(p,env)=>{
+    if(p==='grok')throw Error('denied');
+    return p==='codex'?path.resolve(env.PATH!,'codex'):process.execPath;
+  });
+  assert.deepEqual([...conflicts.keys()],['grok','codex']);
+  assert.match(conflicts.get('grok')!,/읽기 권한/);
+  assert.match(conflicts.get('codex')!,/실행 파일이 다릅니다/);
 });

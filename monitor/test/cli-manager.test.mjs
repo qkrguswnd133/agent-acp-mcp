@@ -53,3 +53,10 @@ test('batch continues after a provider is busy and validates the terminal respon
   assert.ok(calls.every(args=>args.includes('--expected-path')&&args.includes(available.path)&&args.includes('--expected-version')&&args.includes('--expected-latest')));
 });
 
+
+test('CLI transport explains identity failures without exposing raw child output',async()=>{
+  const {cliFailure}=await import('../update/cli-transport.cjs');
+  assert.match(cliFailure({error:'kill EPERM'}),/EPERM/);
+  assert.match(cliFailure({errorCode:'CLI_IDENTITY_UNKNOWN'}),/생성 시각/);
+  assert.doesNotMatch(cliFailure({error:'untrusted-data'}),/untrusted-data/);
+});

@@ -158,14 +158,17 @@ export async function runCliMain(argv:string[]){
       const conflicts=await loadCliEnvironment(installRoot,state);
       const {inspectCli,applyCli,sameCliInstallation}=await import('./cli-update-providers.js');
       const {withCliUpdateLock,withProviderCliUse}=await import('./cli-update-lock.js');
-      snapshot=await executeCli(options,{journal,sameInstallation:sameCliInstallation,apply:applyCli,lock:withCliUpdateLock,read:withProviderCliUse,inspect:async p=>conflicts.has(p)?{...blank(p),status:'manual',message:'Gateway 호스트별 CLI 경로가 다릅니다. 해당 호스트에서 확인하세요.'}:inspectCli(p)});
+      snapshot=await executeCli(options,{journal,sameInstallation:sameCliInstallation,apply:applyCli,lock:withCliUpdateLock,read:withProviderCliUse,inspect:async p=>conflicts.has(p)?{...blank(p),status:'manual',message:conflicts.get(p)}:inspectCli(p)});
     }
     const line=(row:Row)=>[row.provider,row.status,[row.previousVersion??row.currentVersion??'?',row.verifiedVersion??row.latestVersion??'?'].join(' → '),row.path,row.message].filter(Boolean).join('  ');
     console.log(json?JSON.stringify(snapshot):snapshot.rows.length?snapshot.rows.map(line).join('\n'):'No CLI update operation recorded.');
     return snapshot;
   }catch(error){
     const message=failure(error);
-    if(json)console.log(JSON.stringify({...empty(),error:message}));else console.error(message);
+    const code=(error as NodeJS.ErrnoException)?.code;
+    const errorCode=/^CLI_(IDENTITY_UNKNOWN|INVENTORY_UNAVAILABLE|HOST_PATHS_MISSING|REGISTRY_INVALID)$/.test(message)
+      ?message:code==='EPERM'||code==='EACCES'?'CLI_ACCESS_DENIED':'CLI_COMMAND_FAILED';
+    if(json)console.log(JSON.stringify({...empty(),error:message,errorCode}));else console.error(message);
     process.exitCode=1;
   }
 }

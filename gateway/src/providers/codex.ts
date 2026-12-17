@@ -53,9 +53,9 @@ async function exe(){
  const selected=await resolveCodexExecutable();
  return cachedExecutable=selected&&await resolveNpmLaunch(selected,codexNpmPackage);
 }
-export async function resolveCodexExecutable():Promise<string|undefined>{
+export async function resolveCodexExecutable(env:NodeJS.ProcessEnv=process.env):Promise<string|undefined>{
  const common=[path.join(home,'AppData','Local','Programs','OpenAI','Codex','bin','codex.exe'),path.join(home,'.local','bin',process.platform==='win32'?'codex.exe':'codex')];
- const direct=await resolveExecutable(process.env.CODEX_CLI??process.env.CODEX_CLI_PATH,['codex'],common);if(direct)return direct;
+ const direct=await resolveExecutable(env.CODEX_CLI??env.CODEX_CLI_PATH,['codex'],common,env===process.env?undefined:env.PATH);if(direct)return direct;
  if(process.platform==='win32'){
    const local=process.env.LOCALAPPDATA??path.join(home,'AppData','Local');
    return findExecutableInChildDirs(path.join(local,'OpenAI','Codex','bin'),'codex.exe');

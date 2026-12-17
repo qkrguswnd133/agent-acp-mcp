@@ -59,13 +59,14 @@ export async function terminateProcessWithSnapshot(p:ChildProcess,options:{snaps
 
 function splitLines(value:string){return value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);}
 
-export async function resolveExecutable(explicit:string|undefined,names:string[],candidates:string[]=[]):Promise<string|undefined>{
+export async function resolveExecutable(explicit:string|undefined,names:string[],candidates:string[]=[],searchPath?:string):Promise<string|undefined>{
   if(explicit){try{if((await fs.stat(explicit)).isFile())return explicit;}catch{} }
   for(const candidate of candidates){try{if((await fs.stat(candidate)).isFile())return candidate;}catch{} }
-  const finder=process.platform==='win32'?'where.exe':'which';
+  const finder=process.platform==='win32'?path.join(process.env.SystemRoot??'C:/Windows','System32','where.exe'):'which';
+  const env=searchPath===undefined?undefined:safeChildEnv({PATH:searchPath});
   for(const name of names){
     try{
-      const result=await new Promise<string>((resolve,reject)=>execFile(finder,[name],{windowsHide:true,timeout:5000},(e,stdout)=>e?reject(e):resolve(stdout)));
+      const result=await new Promise<string>((resolve,reject)=>execFile(finder,[name],{windowsHide:true,timeout:5000,env},(e,stdout)=>e?reject(e):resolve(stdout)));
       // npm installs extensionless POSIX shims beside .cmd launchers. Windows
       // cannot spawn those shims, even when where.exe lists them first.
       const first=splitLines(result).find(file=>process.platform!=='win32'||/\.(exe|com|cmd|bat)$/i.test(file));if(first)return first;
