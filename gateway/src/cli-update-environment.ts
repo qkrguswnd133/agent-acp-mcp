@@ -19,42 +19,72 @@ const equivalent = (value:string) => process.platform==='win32'?path.win32.norma
 async function optionalFile(file:string):Promise<string|undefined> {
   try{return await fs.readFile(file,'utf8');}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;}
 }
-export async function savedCliConfiguration(env=process.env,platform=process.platform):Promise<Paths[]> {
-  const home=(platform==='win32'?env.USERPROFILE:env.HOME)||os.homedir(), settings:Paths[]=[];
-  const toml=await optionalFile(path.join(env.CODEX_HOME||path.join(home,'.codex'),'config.toml'));
-  if(toml){
-    let inside=false,registered=false;const values:Paths={};
-    for(const line of toml.split(/\r?\n/)){
-      if(/^\s*\[/.test(line)){
-        inside=/^\s*\[mcp_servers\.(?:agent|"agent")\.env\]\s*(?:#.*)?$/.test(line);
-        registered||=inside||/^\s*\[mcp_servers\.(?:agent|"agent")\]\s*(?:#.*)?$/.test(line);continue;
-      }
-      if(!inside)continue;
-      const key=line.match(/^\s*(GROK_CLI|CLAUDE_CLI|CODEX_CLI|CODEX_CLI_PATH|GEMINI_CLI|AGY_CLI|GEMINI_ENABLED|AGY_ENABLED|PATH)\s*=\s*(.*)$/);
-      if(key){
-        const quoted=key[2].match(/^("(?:[^"\\]|\\.)*"|'[^']*')\s*(?:#.*)?$/);
-        if(!quoted)throw Error('Unsupported MCP path setting. Reconnect the Gateway to read its active configuration.');
-        values[key[1] as keyof Paths]=quoted[1][0]==='"'?JSON.parse(quoted[1]):quoted[1].slice(1,-1);
-      }
-    }
-    if(registered)settings.push(values);
+function object(value:unknown):value is Record<string,unknown>{
+  return value!==null&&typeof value==='object'&&!Array.isArray(value);
+}
+
+function configuredPaths(value:unknown):Paths {
+  if(value===undefined)return {};
+  if(!object(value))throw Error('Invalid MCP server environment.');
+  const paths:Paths={};
+  for(const key of pathKeys){
+    if(!Object.hasOwn(value,key))continue;
+    const setting=value[key];
+    if(typeof setting!=='string'||setting.includes('\0'))throw Error('Invalid MCP path setting.');
+    paths[key]=setting;
   }
-  const files=[path.join(home,'.claude.json')];
+  return paths;
+}
+
+// The name "agent" is not unique to this Gateway. Only accept a local Node
+// command for the same entrypoint that the settings store would recognize.
+function matchesGateway(platform:NodeJS.Platform,installRoot:string,command:unknown,firstArg:unknown,remote:boolean){
+  const paths=platform==='win32'?path.win32:path.posix;
+  if(remote||typeof command!=='string'||typeof firstArg!=='string'||!paths.isAbsolute(firstArg))return false;
+  const node=command==='node'||platform==='win32'&&command.toLowerCase()==='node.exe'||
+    paths.isAbsolute(command)&&(/^(node|nodejs|node\.exe)$/i.test(paths.basename(command))||paths.relative(command,process.execPath)==='');
+  return node&&paths.relative(firstArg,paths.join(installRoot,'dist','src','index.js'))==='';
+}
+
+// The unscoped projection is for discovery only. Before using these paths for
+// CLI execution or installation, loadCliEnvironment supplies its installation root.
+export async function savedCliConfiguration(env=process.env,platform=process.platform,installRoot?:string):Promise<Paths[]> {
+  const home=(platform==='win32'?env.USERPROFILE:env.HOME)||os.homedir(),settings:Paths[]=[];
+  const tomlFiles=[path.join(env.CODEX_HOME||path.join(home,'.codex'),'config.toml'),path.join(home,'.grok','config.toml')];
+  const claudeCli=path.join(home,'.claude.json');
+  const jsonFiles=[claudeCli,path.join(home,'.gemini','settings.json'),path.join(home,'.gemini','config','mcp_config.json')];
   if(platform==='win32'){
-    if(env.APPDATA)files.push(path.join(env.APPDATA,'Claude','claude_desktop_config.json'));
+    if(env.APPDATA)jsonFiles.push(path.join(env.APPDATA,'Claude','claude_desktop_config.json'));
     if(env.LOCALAPPDATA){
       const packages=path.join(env.LOCALAPPDATA,'Packages');
       let names:string[]=[];
       try{names=await fs.readdir(packages);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
-      for(const n of names.filter(n=>/^Claude_[a-z\d]+$/i.test(n)))files.push(path.join(packages,n,'LocalCache','Roaming','Claude','claude_desktop_config.json'));
+      for(const n of names.filter(n=>/^Claude_[a-z\d]+$/i.test(n)))jsonFiles.push(path.join(packages,n,'LocalCache','Roaming','Claude','claude_desktop_config.json'));
     }
   }
-  for(const file of files){
-    const claude=await optionalFile(file);
-    if(!claude)continue;
-    const config=JSON.parse(claude);
-    for(const scope of [config,...Object.values(config.projects??{})] as {mcpServers?:{agent?:{env?:NodeJS.ProcessEnv}}}[]){
-      if(scope?.mcpServers?.agent)settings.push(cliHostPaths(scope.mcpServers.agent.env??{}));
+  const {parseAppDocument}=await import('./app-settings-document.js');
+  for(const file of [...tomlFiles,...jsonFiles]){
+    const raw=(await optionalFile(file))?.replace(/^\uFEFF/,'');
+    if(!raw?.trim())continue;
+    try{
+      const doc=parseAppDocument(raw,file.endsWith('.toml')?'toml':'json');
+      if(doc.registered&&(installRoot===undefined||matchesGateway(platform,installRoot,doc.command,doc.firstArg,doc.remote))){
+        settings.push(configuredPaths(doc.env));
+      }
+      // Only Claude Code persists per-project registrations in the user file.
+      if(file!==claudeCli)continue;
+      const projects=JSON.parse(raw).projects;
+      if(!object(projects))continue;
+      for(const scope of Object.values(projects)){
+        if(!object(scope)||!object(scope.mcpServers)||!object(scope.mcpServers.agent))continue;
+        const agent=scope.mcpServers.agent;
+        const remote=['url','httpUrl','serverUrl'].some(k=>Object.hasOwn(agent,k));
+        if(installRoot!==undefined&&!matchesGateway(platform,installRoot,agent.command,Array.isArray(agent.args)?agent.args[0]:undefined,remote))continue;
+        settings.push(configuredPaths(agent.env));
+      }
+    }catch{
+      // Parser messages may contain unrelated credentials or config snippets.
+      throw Error('Cannot verify saved MCP settings. Check the host configuration or reconnect the Gateway.');
     }
   }
   return settings;
@@ -163,7 +193,7 @@ export async function loadCliEnvironment(installRoot:string,stateRoot:string) {
   const hosts=await liveCliHosts(records);
   if(!hosts.length){
     const current=cliHostPaths(process.env);
-    for(const configured of await savedCliConfiguration())hosts.push({...current,...configured});
+    for(const configured of await savedCliConfiguration(process.env,process.platform,installRoot))hosts.push({...current,...configured});
   }
   const conflicts=await hostConflicts(hosts);
   // This runs only in the short-lived CLI management process.

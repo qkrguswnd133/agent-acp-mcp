@@ -271,6 +271,29 @@ async function rollback(paths,emit){
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function parseArgs(args){const result={command:args.shift()||'status',json:false,check:false,background:false};if(!['status','install','update','rollback','operation'].includes(result.command))throw Error('Usage: agent-acp status|install|update|rollback|operation [--json] [--check] [--package-dir DIR]');if(result.command==='operation'){result.operationId=args.shift();if(!UUID.test(result.operationId||''))throw Error('A valid operation UUID is required');}for(let i=0;i<args.length;i++){const a=args[i];if(a==='--json')result.json=true;else if(a==='--check')result.check=true;else if(a==='--background')result.background=true;else if(['--package-dir','--install-dir','--state-dir','--operation-id'].includes(a)){if(!args[i+1]||args[i+1].startsWith('--'))throw Error(`Missing value for ${a}`);result[a.slice(2).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=args[++i];}else throw Error(`Unknown option: ${a}`);}if(result.check&&result.command!=='update')throw Error('--check is only valid with update');if(result.background&&(result.command!=='update'||result.check))throw Error('--background requires update without --check');if(result.operationId&&!UUID.test(result.operationId))throw Error('Invalid operation UUID');return result;}
 export async function main(argv=process.argv.slice(2)){
+  if(argv[0]==='settings'){
+    try{
+      if(process.platform!=='linux')throw Error('Linux or WSL required');
+      const entry=path.join(SELF,'..','dist','src','app-settings-command.js');
+      const {runSettingsMain}=await import(pathToFileURL(entry).href);
+      return await runSettingsMain(argv.slice(1),async state=>{
+        // A custom state override must never bypass the installed updater lease.
+        const locationFile=path.join(SELF,'..','agent-acp-installation.json');
+        if(await exists(locationFile)){
+          const location=await readJson(locationFile);
+          if(location.schemaVersion!==1||!path.isAbsolute(location.stateRoot)||path.resolve(location.stateRoot)!==path.resolve(state))throw Error('CONFIG_BUSY');
+        }
+        await ensureSafePath(state);
+        const release=await acquireLock(state);
+        try{await assertNoUnfinishedTransaction(state);return release;}
+        catch(error){await release();throw error;}
+      });
+    }catch{
+      process.exitCode=1;
+      console.log(JSON.stringify({status:'error',errorCode:'CONFIG_UNAVAILABLE',error:'Update the installed Linux Gateway to manage settings.'}));
+      return;
+    }
+  }
   if(argv[0]==='cli'){
     try{
       if(process.platform!=='linux')throw Error('The agent-acp Linux launcher requires Linux or WSL');

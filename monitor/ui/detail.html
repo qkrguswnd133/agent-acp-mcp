@@ -1,9 +1,37 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:"><link rel="stylesheet" href="style.css"><title>Agent 상세</title></head><body class="detail-body"><article class="detail">
-<header><div class="identity"><span id="avatar">G</span><div><h1 id="name">Grok</h1><p id="connection">상태 확인 중</p></div></div><button id="refresh" class="icon-button" title="새로고침" aria-label="새로고침">↻</button></header>
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="appearance.css"><title>Agent 상세</title></head><body class="detail-body"><article class="detail">
+<header><div class="identity"><span id="avatar" aria-hidden="true"><svg class="brand-grok" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 7a8 8 0 0 0-12 11m13-9A8 8 0 0 1 8 20M3 21 20 4l-6 10"/></svg><svg class="brand-claude" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M5 5l14 14M19 5 5 19M8.2 2.8l7.6 18.4M2.8 15.8l18.4-7.6M2.8 8.2l18.4 7.6M15.8 2.8 8.2 21.2"/></svg><svg class="brand-codex" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="m7 9 3 3-3 3m6 0h4"/></svg><svg class="brand-gemini" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12 0C13.5 7.5 16.5 10.5 24 12C16.5 13.5 13.5 16.5 12 24C10.5 16.5 7.5 13.5 0 12C7.5 10.5 10.5 7.5 12 0Z"/></svg><svg class="brand-agy" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 18c5 0 6-13 10-13s5 13 10 13M8.5 15a5.8 5.8 0 0 0 7 0"/></svg></span><div><h1 id="name">Grok</h1><p id="connection">상태 확인 중</p></div></div><button id="refresh" class="icon-button" title="새로고침" aria-label="새로고침">↻</button></header>
+<nav aria-label="상세보기" class="quick-nav">
+  <button type="button" data-view="usage" aria-pressed="true">사용량</button>
+  <button type="button" data-view="settings" aria-pressed="false">실행 설정</button>
+  <button type="button" data-view="appearance" aria-pressed="false">모니터</button>
+</nav>
+<div id="usage-view">
 <section class="usage"><div class="eyebrow">구독 사용량 <span id="quota-label"></span></div><div class="usage-line"><strong id="used">—</strong><span id="remaining">확인 중</span></div><div class="track"><div id="fill"></div></div><div class="reset-row"><span>초기화</span><span id="reset">확인 불가</span></div><div class="reset-row" id="credit-row" hidden><span>남은 크레딧</span><span id="credit-balance"></span></div></section>
 <section id="quota-windows" hidden aria-label="사용량 구간별 상세"></section>
 <section class="settings" aria-label="최근 실행 설정"><div class="setting" id="model-row"><span class="setting-label">모델</span><div class="setting-body"><b id="model" class="setting-value" aria-describedby="model-detail">확인 불가</b><small id="model-status" class="setting-status"></small><dl id="model-compare" class="setting-compare" hidden><div><dt>요청</dt><dd id="model-requested"></dd></div><div><dt>실제</dt><dd id="model-actual"></dd></div></dl><i id="model-detail" class="sr-only"></i></div></div><div class="setting" id="effort-row"><span class="setting-label">Reasoning</span><div class="setting-body"><b id="effort" class="setting-value" aria-describedby="effort-detail">확인 불가</b><small id="effort-status" class="setting-status"></small><dl id="effort-compare" class="setting-compare" hidden><div><dt>요청</dt><dd id="effort-requested"></dd></div><div><dt>실제</dt><dd id="effort-actual"></dd></div></dl><i id="effort-detail" class="sr-only"></i></div></div><div class="setting" id="speed-row"><span class="setting-label">속도</span><div class="setting-body"><b id="speed" class="setting-value" aria-describedby="speed-detail">확인 불가</b><small id="speed-status" class="setting-status"></small><dl id="speed-compare" class="setting-compare" hidden><div><dt>요청</dt><dd id="speed-requested"></dd></div><div><dt>실제</dt><dd id="speed-actual"></dd></div></dl><i id="speed-detail" class="sr-only"></i></div></div></section>
 <section class="facts"><div><span>로그인 / CLI</span><div class="cli-version-actions"><b id="auth">확인 중</b><button id="manage-cli" class="link-button" type="button">업데이트 관리</button></div></div><div><span>CLI 계정</span><b id="account">확인 중</b></div><div id="organization-row" hidden><span>조직</span><b id="organization"></b></div></section>
 <section class="activity"><div class="eyebrow">최근 작업 <span id="job-count"></span></div><div id="jobs"></div></section>
 <footer><div><i id="fresh-dot"></i><span id="updated">첫 상태를 가져오는 중</span></div><p id="source">조회 중</p><p id="notice" role="status"></p></footer>
-</article><script src="settings.js"></script><script src="credits.js"></script><script src="detail.js"></script></body></html>
+</div>
+<section class="quick" id="settings-view" hidden aria-label="실행 설정">
+ <div class="quick-caption">위임 기본값</div>
+ <label>설정할 앱<select id="quick-target" aria-label="설정할 앱"></select></label>
+ <div id="quick-fields" hidden>
+  <label>모델<input id="quick-model" maxlength="200" autocomplete="off" spellcheck="false"></label>
+  <label>추론 강도<select id="quick-effort"></select></label>
+  <label>실행 속도<select id="quick-speed"></select></label>
+ </div>
+ <p id="quick-message" role="status"></p>
+ <button id="quick-review" class="primary" type="button" hidden>변경 사항 확인</button>
+ <button id="quick-edit" type="button">통합 설정 열기</button>
+</section>
+<section class="quick" id="appearance-view" hidden aria-label="모니터 설정">
+ <label>화면 테마<select id="theme"><option value="system">시스템</option><option value="light">라이트</option><option value="dark">다크</option></select></label>
+ <label>항상 위에 표시<input type="checkbox" id="pinned" role="switch"></label>
+ <label>로그인할 때 자동 실행<input type="checkbox" id="startup" role="switch"></label>
+ <label>상단 바에 이름 표시<input type="checkbox" id="showNames" role="switch"></label>
+ <label>모든 사용 한도 표시<input type="checkbox" id="showWeekly" role="switch"></label>
+ <p id="preference-status" role="status"></p>
+ <button id="all-settings" type="button" class="primary">통합 설정 열기</button>
+</section>
+</article><script src="settings.js"></script><script src="credits.js"></script><script src="detail.js"></script><script src="control-model.js"></script><script src="quick.js"></script></body></html>

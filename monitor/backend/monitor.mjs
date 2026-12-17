@@ -154,19 +154,31 @@ export function createMonitor({gatewayRoot,home=os.homedir(),env=process.env,ada
   })().finally(()=>{inFlight=undefined;});}};
 }
 
-export async function loadMonitorEnvironment({home=process.env.USERPROFILE??os.homedir(),env=process.env,configFile=path.join(path.dirname(process.execPath),'agent-monitor.config.json')}={}){
-  let configured={};try{configured=parseGatewayEnvironment(await fs.readFile(path.join(env.CODEX_HOME??path.join(home,'.codex'),'config.toml'),'utf8'));}catch{}
+export async function loadMonitorEnvironment({forCliUpdates=false,home=process.env.USERPROFILE??os.homedir(),env=process.env,configFile=path.join(path.dirname(process.execPath),'agent-monitor.config.json')}={}){
+  let configured={};if(!forCliUpdates)try{configured=parseGatewayEnvironment(await fs.readFile(path.join(env.CODEX_HOME??path.join(home,'.codex'),'config.toml'),'utf8'));}catch{}
   // A standalone installation can configure the monitor without a Codex host.
   const local=await readJson(configFile,64*1024);
   for(const [key,value] of Object.entries(local?.env??{}))if(ALLOWED_ENV.has(key)&&typeof value==='string')configured[key]=value;
   if(typeof local?.gatewayRoot==='string'&&path.isAbsolute(local.gatewayRoot)&&env.AGENT_GATEWAY_ROOT===undefined)env.AGENT_GATEWAY_ROOT=local.gatewayRoot;
-  // Explicit monitor environment overrides the saved gateway's scalar settings.
+  const explicit=new Set(Object.keys(env));
+  // Explicit process variables take precedence over installed defaults.
   for(const [key,value] of Object.entries(configured))if(env[key]===undefined)env[key]=value;
   const neutralRoot=path.join(env.LOCALAPPDATA??path.join(home,'AppData','Local'),'Programs','Agent ACP MCP');
   const legacyRoot=path.join(home,'.codex','tools','agent-acp-mcp');
   const neutralExists=await fs.stat(neutralRoot).then(s=>s.isDirectory()).catch(()=>false);
   const legacyExists=await fs.stat(legacyRoot).then(s=>s.isDirectory()).catch(()=>false);
   const gatewayRoot=env.AGENT_GATEWAY_ROOT??(neutralExists||!legacyExists?neutralRoot:legacyRoot);
+  // Display the union of the registered apps. Old Monitor example defaults
+  // must not hide a Google CLI that a different host has just enabled.
+  try{
+    const {readAppSettings}=await import(pathToFileURL(path.join(gatewayRoot,'dist','src','app-settings.js')).href);
+    const rows=(await readAppSettings({gatewayRoot,home,env,platform:'win32',nodePath:process.execPath})).filter(row=>row.registered&&!row.error);
+    if(rows.length)for(const id of ALL_PROVIDERS){
+      const name=id.toUpperCase()+'_ENABLED';
+      if(explicit.has(name))continue;
+      if(rows.some(row=>Object.hasOwn(row.env,name)))env[name]=String(rows.some(row=>enabled(id,row.env)));
+    }
+  }catch{/* Compatibility with a Gateway that predates the settings API. */}
   return {gatewayRoot,home,env};
 }
 export async function loadMonitor(options={}){

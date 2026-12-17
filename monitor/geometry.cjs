@@ -15,6 +15,6 @@ function detailHeight(provider){
   return 548+40*Math.min(count,3);
 }
 // Each opted-in provider adds one compact button; the default three-provider width is unchanged.
-function barWidth(extra=0,optionalCount=0){return 460+extra+84*Math.max(0,Math.min(2,optionalCount|0));}
+function barWidth(extra=0,optionalCount=0){return 460+extra+106*Math.max(0,Math.min(2,optionalCount|0));}
 function contains(bounds,point){return point.x>=bounds.x&&point.x<bounds.x+bounds.width&&point.y>=bounds.y&&point.y<bounds.y+bounds.height;}
 module.exports={barBounds,detailBounds,detailHeight,contains,barWidth};

@@ -1,5 +1,25 @@
 # Linux Gateway installation and updates
 
+## Linux 및 WSL 앱 설정
+
+Gateway 2.12.0부터 Linux와 WSL에서 같은 설정 명령을 사용합니다. Windows Monitor에서 WSL을 선택하면 배포판의 기본 사용자가 설치한 `~/.local/bin/agent-acp`를 호출합니다. 중지된 배포판은 명시적으로 시작해야 합니다. WSL이 없다면 Windows만 표시됩니다.
+
+```sh
+agent-acp settings list --json
+```
+
+`records` 배열에서 앱의 `id`, 설정 파일 경로(`path`), 등록 여부(`registered`), 변경 확인값(`revision`), 관리 가능한 MCP 환경 변수(`env`)를 확인하세요. Linux 대상은 `codex`, `claude-cli`, `grok`, `gemini`, `agy`입니다. Windows의 Claude Desktop과 같은 PC의 Windows CLI 설정만 서로 동기화합니다. WSL의 Claude CLI 설정은 독립적입니다.
+
+기존 등록에서 Codex 호출 강도를 바꾸려면 방금 조회한 Claude CLI의 `revision` 값을 아래 예시에 넣으세요.
+
+```sh
+agent-acp settings apply --json <<'JSON'
+{"edits":[{"id":"claude-cli","revision":"REPLACE_WITH_REVISION","changes":{"CODEX_EFFORT":"high"}}]}
+JSON
+```
+
+한 번에 앱 하나만 수정합니다. 처음 등록하려면 같은 항목에 `"register":true`를 추가하세요. 현재 설치본의 Linux Node와 Gateway 경로가 등록됩니다. 값은 문자열로 전달하고 해당 설정을 지우려면 JSON의 `null`을 사용하세요. 인증정보는 입력하지 마세요. JSON 입력 크기는 64 KiB까지입니다. 다른 프로그램이 파일을 바꾸면 `CONFIG_STALE`로 저장을 거절합니다. 다시 조회하고 변경 내용을 확인하세요. 적용 후 그 앱의 MCP 연결을 다시 열면 설정이 반영됩니다.
+
 ## Google CLI 선택 설정
 
 | MCP provider | 로그인 | 활성화할 환경 변수 |

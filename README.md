@@ -1,5 +1,22 @@
 # Agent ACP MCP
 
+## 2.12.0 Agent Monitor 설정과 Claude 동기화
+
+### 통합 설정 사용법
+
+1. Windows에서 Agent Monitor 상단 바의 **톱니바퀴**를 누릅니다. 환경을 Windows 또는 원하는 WSL 배포판으로 선택하고, **설정할 앱**에서 작업을 맡길 앱을 고릅니다. 중지된 WSL은 직접 시작할 때만 열립니다.
+2. MCP 미등록 상태라면 **등록 미리보기**에서 Node와 Gateway 경로를 확인하고 등록합니다. 왼쪽에서 위임받을 에이전트를 골라 사용 여부와 모델, 추론 강도, 지원되는 속도를 설정합니다. **위임 규칙**에서는 기본 작업 폴더 방식(`AGENT_MCP_DEFAULT_WORKSPACE_MODE`, auto/current/isolated)과 제한 시간(`AGENT_MCP_DEFAULT_RUNTIME_MINUTES`, 1~120분)을 정합니다. 개별 호출에서 지정한 값이 우선합니다.
+3. **변경 사항 확인**에서 파일별 변경을 검토한 뒤 저장합니다. 실행 중인 앱에서 MCP를 다시 연결하세요. **모니터**의 상단 바 표시 여부와 시스템·라이트·다크 테마는 위임 설정과 별개입니다.
+
+### Claude Desktop과 CLI 동기화
+
+Windows에서 **Claude**를 선택하고 **Desktop**, **CLI**, **양쪽 동일하게 적용** 중 하나를 고릅니다. 두 파일에 모두 MCP가 등록되어 있으면 관리 대상 설정의 기본값까지 반영해 차이를 표시합니다. **비교·동기화**에서 Desktop 또는 CLI 값을 일괄 선택하거나 항목별로 고른 뒤 **변경 내용 확인**을 누르세요. 마지막으로 저장을 확인한 경우에만 반영합니다. 이후 한쪽에서 바꾼 값이 자동으로 복제되지는 않습니다.
+
+- Desktop은 `%APPDATA%\Claude\claude_desktop_config.json`과 MSIX 설치 경로를 확인합니다. CLI는 `~/.claude.json`을 사용합니다. 다른 앱의 대상은 Codex `~/.codex/config.toml`, Grok `~/.grok/config.toml`, Gemini CLI `~/.gemini/settings.json`, Antigravity `~/.gemini/config/mcp_config.json`입니다.
+- 기존 등록에서는 `agent` 서버의 지원되는 MCP 환경 변수만 편집합니다. 로그인 정보와 다른 서버 설정은 유지합니다. 경로나 파일 형식을 확인할 수 없을 때는 저장을 막습니다. 비교 도중 파일이 바뀌면 **다시 읽기** 후 재검토하세요.
+- 기존 파일은 같은 폴더의 `<파일명>.agent-acp-<ID>.bak`으로 백업합니다. 저장 중 오류가 나면 원상 복구를 시도합니다. 백업에는 원본 인증 정보가 포함될 수 있어 외부에 공유하지 마세요.
+- WSL의 Claude CLI는 Windows와 독립적으로 관리합니다. 독립 Linux에서는 `agent-acp settings list --json`으로 각 앱의 `id`와 `revision`을 확인하고 `agent-acp settings apply --json`의 표준 입력으로 `{"edits":[{"id":"claude-cli","revision":"조회한 값","changes":{"CODEX_EFFORT":"high"}}]}` 형식의 JSON을 전달합니다. 새로 등록하려면 해당 항목에 `"register":true`를 추가합니다.
+
 ## 2.11.0 Google CLI 선택 지원
 
 Gemini CLI(gemini)와 Antigravity CLI(agy)를 Windows와 Linux에서 개별로 활성화하고 위임할 수 있습니다. 기본 설정은 두 CLI 모두 꺼짐입니다. 활성화한 Google CLI만 상단 바와 상세보기에 추가합니다. Gemini 공식 npm 설치본은 업데이트를 지원하며 Antigravity는 설치 버전과 수동 업데이트 방법을 표시합니다.
@@ -12,7 +29,7 @@ Gemini CLI(gemini)와 Antigravity CLI(agy)를 Windows와 Linux에서 개별로 �
 | **gemini** | [Gemini CLI](https://github.com/google-gemini/gemini-cli)에서 조직용 Gemini Code Assist 계정으로 Google 로그인 | `GEMINI_ENABLED="true"` |
 | **agy** | [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 1.5.22 이상에서 Google 로그인 후 `agy usage --json` 확인 | `AGY_ENABLED="true"` |
 
-둘 다 기본값은 꺼짐입니다. 각 환경에 원하는 CLI를 설치하고 로그인한 뒤 Codex의 `[mcp_servers.agent.env]` 또는 Claude의 `mcpServers.agent.env`에 문자열로 설정하세요. 두 항목을 함께 켜도 됩니다. CLI 탐색에 실패하면 해당 환경의 절대 경로를 `GEMINI_CLI` 또는 `AGY_CLI`로 지정하세요. Windows와 Linux·WSL 설정은 독립적입니다. Windows Monitor는 Codex 설정을 읽습니다. Claude만 사용한다면 Monitor 폴더의 `agent-monitor.config.json` 의 `env`에도 같은 값을 지정하세요.
+둘 다 기본값은 꺼짐입니다. 각 환경에 원하는 CLI를 설치하고 로그인한 뒤 Codex의 `[mcp_servers.agent.env]` 또는 Claude의 `mcpServers.agent.env`에 문자열로 설정하세요. 두 항목을 함께 켜도 됩니다. CLI 탐색에 실패하면 해당 환경의 절대 경로를 `GEMINI_CLI` 또는 `AGY_CLI`로 지정하세요. Windows와 Linux·WSL 설정은 독립적입니다. Windows Monitor는 등록된 앱들의 활성화 설정을 함께 확인합니다. Monitor에서 별도로 지정한 환경 변수가 있다면 그 값이 우선합니다.
 
 MCP를 재연결하고 Monitor를 다시 연 뒤 `agent_status`와 `agent_models(provider="gemini,agy")`로 확인합니다. 위임 시 `provider="gemini"` 또는 `provider="agy"`로 구분합니다. 활성화하면 자동 라우팅 후보에도 포함되며 인증·한도·자기 호출 제한은 그대로 적용됩니다. Google API 키를 전달하지 않습니다. Gemini 로그인은 로컬 Google OAuth 세션을 기준으로 판정하므로 조직 라이선스와 실제 모델 접근 권한은 첫 실행 때 확인됩니다. 외부 인증이나 로컬에서 확인할 수 없는 로그인은 차단합니다.
 

@@ -19,7 +19,7 @@ import {detectHost} from './host.js';
 import {AgentRouter} from './router.js';
 import {ModelSelectionError} from './model-settings.js';
 import {GoogleProvider} from './providers/google.js';
-import {visibleProviders} from './config.js';
+import {visibleProviders,delegationDefaults} from './config.js';
 import {GrokProvider} from './providers/grok.js';
 import {ClaudeProvider} from './providers/claude.js';
 import {CodexProvider} from './providers/codex.js';
@@ -55,7 +55,7 @@ const base={
   allow_self_provider:z.boolean().optional().describe('Optional per-call override of the MCP server env ALLOW_SELF_PROVIDER (default false). Applies to auto and explicit routing. True includes the host in the eligible pool; auto selection is still random. False overrides a true environment default. Auth, quota, locks and nested-delegation protection still apply.'),
   context:z.string().max(100000).optional(),
   session_id:z.string().uuid().optional().describe('Grok-only continuation; use only with provider="grok". Keep cwd/tool unchanged; allowed_paths may be reordered or narrowed, never expanded. Supply the current narrowed scope again on later resumes.'),
-  max_runtime_minutes:z.number().int().min(1).max(1440).default(120)
+  max_runtime_minutes:z.number().int().min(1).max(1440).default(delegationDefaults().minutes)
 };
 const reply=async(value:unknown,verbose=false)=>({content:[{type:'text' as const,text:JSON.stringify(await boundedToolPayload(value,path.join(stateRoot,'tool-results'),verbose))}]});
 const errorReply=async(e:unknown)=>({...await reply({error:e instanceof Error?e.message:String(e),...Object.fromEntries(Object.entries((e&&typeof e==='object')?e:{})),...(e instanceof ModelSelectionError?{errorKind:e.code,provider:e.provider,selection:e.selection}: {})}),isError:true});
@@ -63,7 +63,7 @@ const maintenanceInput={background:z.boolean().default(true).describe('Return op
 const dispatchMaintenance=(kind:string,input:any,run:(phase:(name:string,ms:number)=>void)=>Promise<unknown>)=>input.background!==false?operations.start(kind,input,run):run(()=>{});
 
 function createServer(){
- const server=new McpServer({name:'agent-acp-mcp',version:'2.11.0'});
+ const server=new McpServer({name:'agent-acp-mcp',version:'2.12.0'});
  server.registerTool('agent_operation_status',{
    description:'Read a background worktree maintenance operation and per-phase timings. Requests and polling cancellation never cancel the operation. Inspect status and result; verbose returns full details through an artifact.',
    inputSchema:z.object({operation_id:z.string().uuid(),verbose:z.boolean().default(false)}),annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
@@ -90,7 +90,7 @@ function createServer(){
  }));
  server.registerTool('agent_implement',{
    description:'Start bounded implementation through selected external providers. With workspace_mode=auto, a conflicting job triggers an isolated Git worktree; dirty originals require explicit base_ref and are never copied. Parent must integrate, verify and call agent_worktree_cleanup after success. Multiple providers run sequentially; any failure stops later implementation and returns handoff information requiring parent workspace review. No automatic implementation retry. Implementation supports local shell builds/tests and failure repair. Grok file tools enforce allowed_paths; shells and Claude/Codex receive the requested scope, not a filesystem sandbox from this gateway. Inspect commandExecutions and final verification. Returns job_id; use agent_job_wait or agent_job_status. Clean empty worktrees are automatically removed after completion; changed or committed work is preserved.',
-   inputSchema:z.object({...base,completion_criteria:z.string().min(1),allowed_paths:z.array(z.string()).min(1).optional(),workspace_mode:z.enum(['auto','current','isolated']).default('auto').describe('auto creates a managed worktree only when another overlapping job blocks implementation; current preserves blocking; isolated always creates one. Parent integrates and verifies before cleanup.'),base_ref:z.string().min(1).max(300).optional().describe('Committed Git starting ref for isolation. Required if original has uncommitted changes; those changes are NOT copied.')}),annotations:{readOnlyHint:false,destructiveHint:true,openWorldHint:true}
+   inputSchema:z.object({...base,completion_criteria:z.string().min(1),allowed_paths:z.array(z.string()).min(1).optional(),workspace_mode:z.enum(['auto','current','isolated']).default(delegationDefaults().workspace).describe('auto creates a managed worktree only when another overlapping job blocks implementation; current preserves blocking; isolated always creates one. Parent integrates and verifies before cleanup.'),base_ref:z.string().min(1).max(300).optional().describe('Committed Git starting ref for isolation. Required if original has uncommitted changes; those changes are NOT copied.')}),annotations:{readOnlyHint:false,destructiveHint:true,openWorldHint:true}
  },tracked(async(input,context)=>{try{return reply(await jobs.start('agent_implement',{...input,__host:detectHost(server,context)} as any));}catch(e){return errorReply(e);} }));
  server.registerTool('agent_worktree_status',{
    description:'Inspect a job managed worktree, branch, base, unintegrated changes, bounded no-follow link scan and historical patch-equivalent original commits. Does not modify files. verbose returns full details through an artifact.',
@@ -163,11 +163,10 @@ process.stdout.on('error',error=>{if((error as NodeJS.ErrnoException).code==='EP
 for(const s of ['SIGINT','SIGTERM'] as const)process.on(s,()=>{void closeBridge().finally(()=>process.exit(0));});
 
 setMcpSelfTest(async()=>{
- const s=createServer();const c=new Client({name:'agent-bridge-compatibility-selftest',version:'2.11.0'});const [ct,st]=InMemoryTransport.createLinkedPair();
+ const s=createServer();const c=new Client({name:'agent-bridge-compatibility-selftest',version:'2.12.0'});const [ct,st]=InMemoryTransport.createLinkedPair();
  try{await s.connect(st);await c.connect(ct);const result=await c.listTools();return ['agent_ask','agent_review','agent_investigate','agent_implement','agent_status','agent_cli_status','agent_cli_update','agent_job_status','agent_job_cancel'].every(name=>result.tools.some(t=>t.name===name));}
  finally{await c.close();await s.close();}
 });
 
-console.error(JSON.stringify({event:'agent_bridge_start',version:'2.11.0',providers:{grok:process.env.GROK_ENABLED??'default:true',claude:process.env.CLAUDE_ENABLED??'default:true',codex:process.env.CODEX_ENABLED??'default:true',gemini:process.env.GEMINI_ENABLED??'default:false',agy:process.env.AGY_ENABLED??'default:false'}}));
+console.error(JSON.stringify({event:'agent_bridge_start',version:'2.12.0',providers:{grok:process.env.GROK_ENABLED??'default:true',claude:process.env.CLAUDE_ENABLED??'default:true',codex:process.env.CODEX_ENABLED??'default:true',gemini:process.env.GEMINI_ENABLED??'default:false',agy:process.env.AGY_ENABLED??'default:false'}}));
 await serveStdio(createServer);
-

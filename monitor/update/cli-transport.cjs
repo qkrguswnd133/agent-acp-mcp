@@ -40,7 +40,7 @@ function createTransport(monitorDirectory) {
     let file, argv, env;
     if (id === 'windows') {
       const {loadMonitorEnvironment} = await import('../backend/monitor.mjs');
-      const config = await loadMonitorEnvironment({configFile,env:{...process.env}});
+      const config = await loadMonitorEnvironment({configFile,env:{...process.env},forCliUpdates:true});
       file = await findNode(configFile);
       if (!file) throw Error('Monitor 설정에서 Node.js 실행 경로를 확인하세요.');
       const entry = path.join(config.gatewayRoot,'dist','src','cli-update-command.js');

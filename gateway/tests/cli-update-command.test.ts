@@ -72,6 +72,72 @@ test('offline Gateway path discovery reads registered CLI overrides exclusively'
  assert.deepEqual((await savedCliConfiguration(sample,'win32')).at(-1),{GROK_CLI:'/opt/grok'});
  assert.deepEqual(cliHostPaths({PATH:'C:/cli',TOKEN:'secret'}),{PATH:'C:/cli'});
 });
+for(const platform of ['win32','linux'] as const){
+ test('offline '+platform+' excludes other same-name MCP servers before trusting CLI overrides',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'agent-acp-owner-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const sample={HOME:dir,USERPROFILE:dir,APPDATA:path.join(dir,'roaming'),LOCALAPPDATA:path.join(dir,'local')};
+  const windows=platform==='win32',paths=windows?path.win32:path.posix;
+  const root=windows?'D:/Apps/Agent ACP MCP':'/opt/agent-acp-mcp';
+  const entry=paths.join(root,'dist','src','index.js');
+  const valid={command:windows?'node.exe':'node',args:[entry],env:{GROK_CLI:'accepted'}};
+  const foreign={...valid,args:[paths.join(root,'other','dist','src','index.js')],env:{PATH:'foreign'}};
+  const server=(agent:unknown)=>({mcpServers:{agent}});
+  await Promise.all(['.codex','.grok','.gemini/config'].map(p=>fs.mkdir(path.join(dir,p),{recursive:true})));
+  await Promise.all([
+   fs.writeFile(path.join(dir,'.codex','config.toml'),'[mcp_servers.agent]\ncommand="node"\nargs='+JSON.stringify(foreign.args)+'\n[mcp_servers.agent.env]\nCODEX_CLI="foreign"'),
+   fs.writeFile(path.join(dir,'.grok','config.toml'),'[mcp_servers.agent]\ncommand="node"\nargs='+JSON.stringify([windows?entry.toLowerCase().replaceAll('\\','/'):entry])+'\n[mcp_servers.agent.env]\nCODEX_CLI="accepted"'),
+   fs.writeFile(path.join(dir,'.claude.json'),JSON.stringify({...server(foreign),projects:{own:server(valid),other:server(foreign),remote:server({...valid,url:'other',env:{PATH:'foreign'}})}})),
+   fs.writeFile(path.join(dir,'.gemini','settings.json'),JSON.stringify(server({...valid,command:'not-node',env:{GEMINI_ENABLED:'true'}}))),
+   fs.writeFile(path.join(dir,'.gemini','config','mcp_config.json'),JSON.stringify(server({...valid,serverUrl:'other',env:{AGY_ENABLED:'true'}})))
+  ]);
+  assert.deepEqual(await savedCliConfiguration(sample,platform,root),[{CODEX_CLI:'accepted'},{GROK_CLI:'accepted'}]);
+ });
+ test('offline '+platform+' discovery uses only the six supported apps and registered agent launch keys',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'agent-acp-offline-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const sample={HOME:dir,USERPROFILE:dir,APPDATA:path.join(dir,'roaming'),LOCALAPPDATA:path.join(dir,'local')};
+  const write=async(rel:string,contents:string)=>{
+    const file=path.join(dir,rel);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,contents);
+  };
+  const reg=(env:Record<string,string>)=>({mcpServers:{agent:{env}}});
+  const pathA=path.join(dir,'cli-a'),pathB=path.join(dir,'cli-b');
+  const codex={GROK_CLI:pathA};
+  const grok={CODEX_CLI:pathA,AGY_ENABLED:'true',AGY_CLI:pathA};
+  const cli={CLAUDE_CLI:pathA};
+  const gemini={GEMINI_ENABLED:'true',GEMINI_CLI:pathA};
+  const agy={AGY_ENABLED:'true',AGY_CLI:pathB};
+  const desktop={CODEX_CLI_PATH:pathA};
+  await Promise.all([
+   write('.codex/config.toml','[mcp_servers.agent.env]\nGROK_CLI='+JSON.stringify(pathA)+'\n'),
+   write('.grok/config.toml','\uFEFF[mcp_servers."agent"]\r\nenv = { CODEX_CLI = '+JSON.stringify(pathA)+', AGY_CLI = '+JSON.stringify(pathA)+', AGY_ENABLED = "true", SECRET = "ignored" }\r\n'),
+   write('.claude.json',JSON.stringify(reg(cli))),
+   write('.gemini/settings.json','\uFEFF'+JSON.stringify({...reg({...gemini,GOOGLE_API_KEY:'ignored'}),projects:{private:reg({AGY_CLI:'not-a-project-scope'})}})),
+   write('.gemini/config/mcp_config.json',JSON.stringify(reg({...agy,TOKEN:'ignored'}))),
+   write('roaming/Claude/claude_desktop_config.json',JSON.stringify(reg(desktop)))
+  ]);
+  const hosts=await savedCliConfiguration(sample,platform);
+  assert.deepEqual(hosts,[codex,grok,cli,gemini,agy,...(platform==='win32'?[desktop]:[])]);
+  const conflicts=await hostConflicts(hosts,async(provider,env)=>provider==='agy'?env.AGY_CLI:pathA);
+  assert.deepEqual([...conflicts.keys()],['agy']);
+  await Promise.all([
+   write('.grok/config.toml','notes = """\n[mcp_servers.agent.env]\nAGY_ENABLED="true"\n"""\n[mcp_servers.other.env]\nGROK_CLI="unused"\n'),
+   write('.gemini/settings.json',JSON.stringify({mcpServers:{other:{env:gemini}},GEMINI_CLI:'unused'})),
+   write('.gemini/config/mcp_config.json',JSON.stringify({projects:{p:reg(agy)},env:agy}))
+  ]);
+  assert.deepEqual(await savedCliConfiguration(sample,platform),[codex,cli,...(platform==='win32'?[desktop]:[])]);
+ });
+}
+test('offline malformed settings fail closed without disclosing config values',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'agent-acp-malformed-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ await fs.mkdir(path.join(dir,'.gemini'));
+ const file=path.join(dir,'.gemini','settings.json');
+ for(const raw of ['{"mcpServers":private-settings-content}',JSON.stringify({mcpServers:{agent:{env:{AGY_CLI:['private-settings-content']}}}})]){
+  await fs.writeFile(file,raw);
+  await assert.rejects(savedCliConfiguration({HOME:dir},'linux'),(e:Error)=>/Cannot verify saved MCP settings/.test(e.message)&&!e.message.includes('private-settings-content'));
+ }
+});
 test('verified live hosts override the caller and ambiguous contexts cannot select a different executable',async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'agent-acp-cli-hosts-'));
  const state=path.join(dir,'state'),folder=path.join(state,'gateways');

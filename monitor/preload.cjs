@@ -3,6 +3,17 @@ let cliFocusListener=null,cliFocusPending;
 ipcRenderer.on('cli-focus',(_event,provider)=>{if(typeof provider!=='string')return;if(cliFocusListener)cliFocusListener(provider);else cliFocusPending=provider;});
 contextBridge.exposeInMainWorld('monitor',{
   state:()=>ipcRenderer.invoke('state'),
+  editingQuick:value=>ipcRenderer.send('quick-editing',value),
+  openSettings:provider=>ipcRenderer.send('open-settings',provider),
+  settingsTargets:()=>ipcRenderer.invoke('settings-targets'),
+  settingsRead:(id,start=false)=>ipcRenderer.invoke('settings-read',id,start),
+  settingsApply:(id,edits)=>ipcRenderer.invoke('settings-apply',id,edits),
+  savePreferences:patch=>ipcRenderer.invoke('preferences-save',patch),
+  onSettingsFocus:callback=>{
+    const listener=(_event,provider)=>callback(provider);
+    ipcRenderer.on('settings-focus',listener);
+    return ()=>ipcRenderer.removeListener('settings-focus',listener);
+  },
   open:provider=>ipcRenderer.send('open-detail',provider),
   close:()=>ipcRenderer.send('close-detail'),
   refresh:()=>ipcRenderer.send('refresh'),

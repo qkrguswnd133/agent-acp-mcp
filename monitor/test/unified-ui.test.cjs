@@ -6,14 +6,14 @@ const vm=require('node:vm');
 const ui=name=>fs.readFileSync(path.join(__dirname,'..','ui',name),'utf8');
 
 class El{
-  constructor(){this.children=[];this.listeners={};this.attributes={};this.dataset={};this.textContent='';this.title='';this.hidden=false;this.disabled=false;this.value=0;}
+  constructor(){this.classList={toggle(){}};this.children=[];this.listeners={};this.attributes={};this.dataset={};this.textContent='';this.title='';this.hidden=false;this.disabled=false;this.value=0;}
   setAttribute(name,value){this.attributes[name]=String(value);}
   removeAttribute(name){delete this.attributes[name];}
   addEventListener(type,fn){(this.listeners[type]??=[]).push(fn);}
   click(){if(this.disabled)return;for(const fn of this.listeners.click||[])fn();}
 }
 function bootBar(extra={}){
-  const els={};for(const id of ['#pin','#menu','#updates','#update-progress','#update-stage','#update-percent','#update-meter','#update-cancel','#update-close'])els[id]=new El();
+  const els={};for(const id of ['#pin','#menu','#settings','.bar','#updates','#update-progress','#update-stage','#update-percent','#update-meter','#update-cancel','#update-close'])els[id]=new El();
   els['#update-progress'].hidden=true;
   const calls=[],handlers={};
   const document={body:new El(),querySelectorAll:()=>[],querySelector:selector=>els[selector],addEventListener(){}};

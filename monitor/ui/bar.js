@@ -1,11 +1,14 @@
 const buttons=[...document.querySelectorAll('[data-agent]')];
 const validPercent=value=>typeof value==='number'&&Number.isFinite(value);
 const tone=(value,unavailable)=>unavailable||!validPercent(value)?'unknown':value>=90?'limited':value>=70?'warning':'ready';
-function render(state){const pin=document.querySelector('#pin');pin.setAttribute('aria-pressed',String(state.pinned!==false));pin.title=state.pinned!==false?'항상 위에 표시 켜짐 · 클릭하여 해제':'항상 위에 표시 꺼짐 · 클릭하여 고정';for(const button of buttons){
+function render(state){
+const preferences=state.preferences??{};
+document.body.classList.toggle('icons-only',preferences.showNames===false);
+const pin=document.querySelector('#pin');pin.setAttribute('aria-pressed',String(state.pinned!==false));pin.title=state.pinned!==false?'항상 위에 표시 켜짐 · 클릭하여 해제':'항상 위에 표시 꺼짐 · 클릭하여 고정';for(const button of buttons){
   const provider=state.snapshot?.providers?.find(p=>p.provider===button.dataset.agent),quota=provider?.quota??{};
   const optional=button.dataset.optional==='true';
   // Optional providers are opt-in: no snapshot entry or an explicitly disabled entry keeps them out of the bar.
-  button.hidden=optional&&provider?.enabled!==true;if(button.hidden)continue;
+  button.hidden=(optional&&provider?.enabled!==true)||(Array.isArray(preferences.visible)&&!preferences.visible.includes(button.dataset.agent));if(button.hidden)continue;
   const missing=quota.unavailableReason==='missing_percentage';
   const old=!!(state.error||quota.stale||state.snapshot?.generatedAt&&Date.now()-Date.parse(state.snapshot.generatedAt)>150000);
   const unavailable=old||!provider||provider.enabled===false||provider.available===false||provider.authenticated===false||quota.state==='unknown';
@@ -15,7 +18,8 @@ function render(state){const pin=document.querySelector('#pin');pin.setAttribute
   const shortState=optional&&!entries.some(e=>validPercent(e.used))?(!provider?'—':provider.available===false?'미설치':provider.authenticated===false?'로그인':old?'—':quota.state==='exhausted'?'제한':'미제공'):null;
   const values=button.querySelector('.quota-values');values.replaceChildren();
   const descriptions=[];
-  entries.forEach((entry,index)=>{
+  const displayed=preferences.showWeekly===false?entries.slice(0,1):entries;
+  displayed.forEach((entry,index)=>{
     if(index){const separator=document.createElement('span');separator.className='quota-separator';separator.textContent='/';values.append(separator);}
     const number=document.createElement('b');number.className='quota-number';number.dataset.window=entry.id??'';number.dataset.usage=tone(entry.used,unavailable||entry.expired);
     number.textContent=validPercent(entry.used)?`${entry.used}%`:shortState??(missing?'미제공':'—');if(shortState)number.dataset.short=shortState;
@@ -32,6 +36,8 @@ for(const button of buttons){const open=()=>window.monitor.open(button.dataset.a
 window.monitor.onState(render);window.monitor.onProvider(provider=>buttons.forEach(b=>b.classList.toggle('active',b.dataset.agent===provider)));window.monitor.state().then(render);document.querySelector('#menu').addEventListener('click',()=>window.monitor.menu());document.addEventListener('keydown',event=>{if(event.key==='Escape')window.monitor.close();});
 
 document.querySelector('#pin').addEventListener('click',()=>window.monitor.togglePin());
+document.querySelector('#settings').addEventListener('click',()=>window.monitor.openSettings());
+document.querySelector('.bar').addEventListener('contextmenu',event=>{event.preventDefault();window.monitor.menu();});
 const updateButton=document.querySelector('#updates'),progressSection=document.querySelector('#update-progress'),stage=document.querySelector('#update-stage'),percent=document.querySelector('#update-percent'),meter=document.querySelector('#update-meter'),cancelButton=document.querySelector('#update-cancel'),closeButton=document.querySelector('#update-close');
 let latestUpdateState=null,localFlowError=null,closeTimer;
 const unifiedLabels={preflight:'업데이트 대상 확인 중',running:'업데이트 진행 중',awaiting_windows:'Windows 설치 대기 중',completed:'전체 업데이트 완료',partial:'일부 업데이트 실패',blocked:'업데이트 보류',cancelled:'업데이트 취소됨',interrupted:'업데이트 중단됨'};

@@ -37,4 +37,13 @@ export function effortPolicy(name:ProviderName):string {
   return (process.env[`${name.toUpperCase()}_EFFORT`]??'auto').trim()||'auto';
 }
 
+/** Environment defaults never override explicit arguments from an MCP host. */
+export function delegationDefaults(env:NodeJS.ProcessEnv=process.env){
+  const raw=env.AGENT_MCP_DEFAULT_RUNTIME_MINUTES?.trim()??'';
+  const minutes=/^[1-9]\d{0,2}$/.test(raw)&&Number(raw)<=120?Number(raw):120;
+  const mode=env.AGENT_MCP_DEFAULT_WORKSPACE_MODE;
+  const workspace:'auto'|'current'|'isolated'=mode==='isolated'||mode==='current'?mode:'auto';
+  return {minutes,workspace};
+}
+
 export const quotaRetryMs=Math.max(60_000,Number(process.env.QUOTA_RETRY_MINUTES??15)*60_000||15*60_000);

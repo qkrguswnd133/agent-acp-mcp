@@ -2,6 +2,8 @@ const {app,BrowserWindow,ipcMain,screen,Tray,Menu,nativeImage,nativeTheme,dialog
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{spawn,execFile}=require('node:child_process'),readline=require('node:readline');
 const {barBounds,detailBounds,detailHeight,contains,barWidth:computeBarWidth}=require('./geometry.cjs');
 const DEFAULT_PROVIDERS=['grok','claude','codex'],OPTIONAL_PROVIDERS=['gemini','agy'],KNOWN_PROVIDERS=[...DEFAULT_PROVIDERS,...OPTIONAL_PROVIDERS];
+const {createPreferences,validatePreferences,displayWidth}=require('./preferences.cjs');
+const {createControl}=require('./control-window.cjs');
 const {createUpdater,resolveGatewayRoot}=require('./update/service.cjs');
 const {updateAction}=require('./update/action.cjs');
 const {createUpdateFlow}=require('./ui/update-flow.js');
@@ -31,16 +33,18 @@ const loginItem=createLoginItem({
 });
 let bar,panel,updates,tray,backend,pending=new Map(),sequence=0,selected='grok',hideAt=0,moveTimer,refreshTimer,updateTimer,releaseTimer,hoverTimer,quitting=false,installing=false;
 const monitorDirectory=path.dirname(process.execPath);
-const gatewayRoot=resolveGatewayRoot(monitorDirectory);
+const gatewayRoot=smoke&&!app.isPackaged?path.resolve(__dirname,'..','gateway'):resolveGatewayRoot(monitorDirectory);
 const updater=createUpdater({stateDir,monitorDirectory,gatewayDirectory:fs.existsSync(gatewayRoot)?gatewayRoot:undefined,appVersion});
 let state={snapshot:null,refreshing:false,error:null,lastAttempt:null};
 let barProgressOpen=false,completionTimer,collapseTimer,barProgressHeight=52,barExtra=0,barWidth=460,updateRun,unifiedUpdates;
-const optionalEnabledCount=()=>(state.snapshot?.providers??[]).filter(p=>OPTIONAL_PROVIDERS.includes(p.provider)&&p.enabled===true).length;
-const wslUpdates=createWslUpdates({stateDir,platform:smoke||verifyLive?'disabled':process.platform,blocked:()=>cliUpdates.isBusy()||!!updateRun||unifiedUpdates?.isBusy()||installing||!!updater.getState().pending});
+const preferences=createPreferences(stateDir);
+const preferredWidth=()=>Math.max(barProgressOpen?300:0,displayWidth(computeBarWidth,preferences.get(),state.snapshot,barExtra));
+let reloadRequested=false;
+const wslUpdates=createWslUpdates({stateDir,platform:smoke||verifyLive?'disabled':process.platform,blocked:()=>control.busy()||cliUpdates.isBusy()||!!updateRun||unifiedUpdates?.isBusy()||installing||!!updater.getState().pending});
 const cliUpdates=createCliUpdates({
   stateDir,monitorDirectory,
   ...(smoke?smokeCliOptions():verifyLive?{listTargets:async()=>[]}:{}),
-  blocked:()=>!!updateRun||unifiedUpdates?.isBusy()||wslUpdates.isBusy()||installing||!!updater.getState().pending,
+  blocked:()=>control.busy()||!!updateRun||unifiedUpdates?.isBusy()||wslUpdates.isBusy()||installing||!!updater.getState().pending,
   onChange:value=>{
     if(updates&&!updates.isDestroyed())updates.webContents.send('cli-state-changed',value);
     if(bar&&!bar.isDestroyed())publishUpdate(updater.getState());
@@ -52,9 +56,9 @@ const updateUiState=value=>{const unified=unifiedUpdates?.getState(),wsl=wslUpda
  const cli=cliUpdates.snapshot(), offered=cli.targets.filter(t=>t.running).flatMap(t=>t.rows.filter(cliOffered).map(r=>t.name+' · '+r.provider));
  return {...merged,cliInstalling:cliUpdates.isBusy(),cliOffers:offered,cliActionBusy:cli.busy||action.active||!!updateRun,updateAction:{...action,active:action.active||!!updateRun,canStart:action.canStart&&!updateRun},barProgressOpen};};
 function publishUpdate(value){
-  const display=updateUiState(value);barExtra=(display.updateAction.available?24:0)+(display.cliOffers.length?52:0);barWidth=computeBarWidth(barExtra,optionalEnabledCount());
+  const display=updateUiState(value);barExtra=(display.updateAction.available?24:0)+(display.cliOffers.length?52:0);barWidth=preferredWidth();
   if(display.unified?.active||['downloading','preparing','installing'].includes(display.phase)){clearTimeout(completionTimer);barProgressOpen=true;}
-  if(barProgressOpen){clearTimeout(collapseTimer);collapseTimer=undefined;barProgressHeight=96;if(bar&&!bar.isDestroyed())reposition();}
+  if(barProgressOpen){barWidth=preferredWidth();clearTimeout(collapseTimer);collapseTimer=undefined;barProgressHeight=96;if(bar&&!bar.isDestroyed())reposition();}
   else if(barProgressHeight!==52&&!collapseTimer){collapseTimer=setTimeout(()=>{collapseTimer=undefined;barProgressHeight=52;if(bar&&!bar.isDestroyed())reposition();},180);}
   else if(bar&&!bar.isDestroyed())reposition();
   for(const win of [bar,updates])if(win&&!win.isDestroyed())win.webContents.send('update-state',updateUiState(value));
@@ -67,9 +71,10 @@ unifiedUpdates=createUnifiedUpdates({stateDir,windows:updater,wsl:wslUpdates,che
  return checkReadiness({installRoot:gatewayRoot,stateRoot:process.env.AGENT_MCP_STATE_DIR||config.env?.AGENT_MCP_STATE_DIR});
 },installWindows:()=>installUpdate(),onChange:value=>{publishUpdate(updater.getState());if(!value.active&&value.status==='completed'){clearTimeout(completionTimer);completionTimer=setTimeout(()=>{barProgressOpen=false;publishUpdate(updater.getState());},5000);}}});
 function checkUpdates(force=false){return updateRun?Promise.resolve(updater.getState()):updater.check(force);}
-function runUpdate(){if(cliUpdates.isBusy())return Promise.resolve({started:false,reason:'CLI 업데이트 진행 중'});if(!updateRun){updateRun=unifiedUpdates.run().finally(()=>{updateRun=undefined;publishUpdate(updater.getState());});}return updateRun;}
-function runWindowsUpdate(){if(cliUpdates.isBusy()||unifiedUpdates.isBusy()||wslUpdates.isBusy())return Promise.resolve({started:false,reason:'다른 대상의 업데이트 또는 조회가 진행 중입니다.'});if(!updateRun)updateRun=sharedUpdateFlow.run().finally(()=>{updateRun=undefined;publishUpdate(updater.getState());});return updateRun;}
+function runUpdate(){if(control.busy())return Promise.resolve({started:false,reason:'설정 저장 중'});if(cliUpdates.isBusy())return Promise.resolve({started:false,reason:'CLI 업데이트 진행 중'});if(!updateRun){updateRun=unifiedUpdates.run().finally(()=>{updateRun=undefined;publishUpdate(updater.getState());});}return updateRun;}
+function runWindowsUpdate(){if(control.busy()||cliUpdates.isBusy()||unifiedUpdates.isBusy()||wslUpdates.isBusy())return Promise.resolve({started:false,reason:'다른 대상의 업데이트 또는 조회가 진행 중입니다.'});if(!updateRun)updateRun=sharedUpdateFlow.run().finally(()=>{updateRun=undefined;publishUpdate(updater.getState());});return updateRun;}
 async function installUpdate(){
+  if(control.busy())return {started:false,reason:'설정 저장 중'};
   if(cliUpdates.isBusy())return {started:false,reason:'CLI 업데이트 진행 중'};
   if(wslUpdates.isDispatching())return {started:false,reason:'WSL 요청을 처리 중입니다. 잠시 후 다시 시도하세요.'};
   if(installing||updater.getState().pending)return {started:false,reason:'설치가 이미 진행 중입니다.'};
@@ -96,13 +101,48 @@ function applyPin(){for(const win of [bar,panel])if(win&&!win.isDestroyed())win.
 function togglePin(){pinned=!pinned;applyPin();savePosition();broadcast();}
 function loadPosition(){try{const s=JSON.parse(fs.readFileSync(settingsFile,'utf8'));return Number.isFinite(s.x)&&Number.isFinite(s.y)?s:undefined;}catch{return undefined;}}
 function savePosition(){if(!bar||bar.isDestroyed())return;const {x,y}=bar.getBounds();try{fs.writeFileSync(settingsFile,JSON.stringify({x,y,pinned}));}catch{}}
-function broadcast(){const width=computeBarWidth(barExtra,optionalEnabledCount());if(width!==barWidth){barWidth=width;if(bar&&!bar.isDestroyed())reposition();}if(panel?.isVisible()&&bar&&!bar.isDestroyed())panel.setBounds(popupBounds(bar.getBounds()));for(const win of [bar,panel])if(win&&!win.isDestroyed())win.webContents.send('state',{...state,pinned});}
+const gatewayVersion=(()=>{try{return JSON.parse(fs.readFileSync(path.join(gatewayRoot,'package.json'),'utf8')).version;}catch{return null;}})();
+let startup=loginItem.read().enabled;
+function getPreferences(){return {...preferences.get(),pinned,startup};}
+function getState(){return {...state,selected,pinned,appVersion,gatewayVersion,preferences:getPreferences()};}
+function savePreferences(patch){
+  const checked=validatePreferences(patch);
+  if(checked.startup!==undefined)startup=loginItem.setEnabled(checked.startup).enabled;
+  preferences.save(checked);
+  if(checked.theme!==undefined)nativeTheme.themeSource=checked.theme;
+  if(checked.pinned!==undefined){pinned=checked.pinned;applyPin();savePosition();}
+  if(!preferences.get().visible.includes(selected)&&panel?.isVisible())closePanel();
+  broadcast();
+  return getPreferences();
+}
+const control=createControl({
+  gatewayRoot,monitorDirectory,known:KNOWN_PROVIDERS,smoke,verifyLive,state:getState,savePreferences,
+  canOpen:event=>{
+    if(quitting||verifyLive||installing)return false;
+    if(event)return [bar,panel].some(win=>win&&!win.isDestroyed()&&win.webContents===event.sender&&event.senderFrame===win.webContents.mainFrame);
+    closePanel();startup=loginItem.read().enabled;return true;
+  },
+  canChangeAppearance:event=>panel&&!panel.isDestroyed()&&event.sender===panel.webContents&&event.senderFrame===panel.webContents.mainFrame,
+  blocked:()=>quitting||installing||!!updateRun||cliUpdates.isBusy()||wslUpdates.isBusy()||unifiedUpdates.isBusy()||!!updater.getState().pending,
+  applied:target=>{
+    if(smoke||target!=='windows')return;
+    reloadRequested=true;void refresh();
+  }
+});
+function broadcast(){
+  const width=preferredWidth();
+  if(width!==barWidth){barWidth=width;if(bar&&!bar.isDestroyed())reposition();}
+  if(panel?.isVisible()&&bar&&!bar.isDestroyed())panel.setBounds(popupBounds(bar.getBounds()));
+  for(const win of [bar,panel])if(win&&!win.isDestroyed())win.webContents.send('state',getState());
+  control.broadcast();
+}
 function areaFor(bounds){return screen.getDisplayMatching(bounds).workArea;}
 function popupBounds(bounds){const provider=state.snapshot?.providers?.find(p=>p.provider===selected)??{provider:selected};return detailBounds(bounds,areaFor(bounds),bounds.width/2,detailHeight(provider));}
 function reposition(){if(!bar||bar.isDestroyed())return;const bounds=bar.getBounds();const clamped=barBounds(bounds,areaFor(bounds),barWidth,barProgressHeight);if(bounds.x!==clamped.x||bounds.y!==clamped.y||bounds.height!==clamped.height||bounds.width!==clamped.width)bar.setBounds(clamped);if(panel?.isVisible())panel.setBounds(popupBounds(clamped));savePosition();}
-function closePanel(){panel?.hide();hideAt=0;bar?.webContents.send('provider',null);}
+let quickEditing=false;
+function closePanel(){quickEditing=false;panel?.hide();hideAt=0;bar?.webContents.send('provider',null);}
 function hoverStep(point,now=Date.now()){
-  if(!panel.isVisible())return;
+  if(!panel.isVisible()||panel.isFocused()&&quickEditing)return;
   if(contains(bar.getBounds(),point)||contains(panel.getBounds(),point)){hideAt=0;return;}
   if(!hideAt)hideAt=now+320;if(now>=hideAt)closePanel();
 }
@@ -111,14 +151,16 @@ function show(){if(!bar||bar.isDestroyed())return;bar.showInactive();reposition(
 function updateWindowBackground(){if(updates&&!updates.isDestroyed())updates.setBackgroundColor(nativeTheme.shouldUseDarkColors?'#1c1c1e':'#f5f5f7');}
 nativeTheme.on('updated',updateWindowBackground);
 function openUpdates(section){if(!updates||updates.isDestroyed()){updates=new BrowserWindow({width:480,height:520,minWidth:460,minHeight:480,show:false,title:'소프트웨어 업데이트',backgroundColor:nativeTheme.shouldUseDarkColors?'#1c1c1e':'#f5f5f7',webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});updates.setMenu(null);updates.webContents.setWindowOpenHandler(()=>({action:'deny'}));updates.webContents.on('will-navigate',event=>event.preventDefault());updates.loadFile(path.join(__dirname,'ui','update.html'));}updates.show();updates.focus();if(section==='history'){const scroll=()=>{if(!updates.isDestroyed())void updates.webContents.executeJavaScript("document.querySelector('#github-disclosure').open=true;document.querySelector('#local-disclosure').open=true;document.querySelector('#history-section').scrollIntoView({block:'start'})").catch(()=>{});};if(updates.webContents.isLoading())updates.webContents.once('did-finish-load',scroll);else scroll();}}
-function menuTemplate(){return [
+function menuTemplate(){const login=loginItem.menuItem();return [
+  {label:'Agent Monitor 설정',click:()=>control.open()},
+  {type:'separator'},
   {label:bar.isVisible()?'상태 바 숨기기':'상태 바 표시',click:()=>{if(bar.isVisible()){closePanel();bar.hide();}else show();}},
   {label:'지금 새로고침',click:()=>refresh()},
   {label:'업데이트 확인',click:()=>{openUpdates();void checkUpdates(true);}},
   {label:'업데이트 이력',click:()=>openUpdates('history')},
   {label:'정보 · 버전',click:()=>openUpdates()},
   {label:'위치 초기화',click:()=>{closePanel();bar.setBounds(barBounds(undefined,screen.getPrimaryDisplay().workArea));savePosition();show();}},
-  {type:'separator'}, loginItem.menuItem(),
+  {type:'separator'}, {...login,click:()=>{login.click();startup=loginItem.read().enabled;broadcast();}},
   {type:'separator'}, {label:'Agent Monitor 종료',click:()=>app.quit()}
 ];}
 function menu(){Menu.buildFromTemplate(menuTemplate()).popup({window:bar});}
@@ -133,7 +175,7 @@ function startBackend(){
   child.on('exit',()=>{if(backend===child){backend=undefined;failPending('상태 조회 연결이 종료되었습니다. 다음 갱신에서 다시 연결합니다.');}});
 }
 function query(){startBackend();return new Promise((resolve,reject)=>{const id=++sequence;const timer=setTimeout(async()=>{pending.delete(id);await stopBackend();reject(Error('상태 조회 시간이 초과되었습니다. 마지막 확인값을 표시합니다.'));},90000);pending.set(id,{resolve,reject,timer});backend.stdin.write(JSON.stringify({id,method:'status'})+'\n',error=>{if(error){pending.delete(id);clearTimeout(timer);reject(error);}});});}
-async function refresh(){if(state.refreshing||smoke||installing)return;state={...state,refreshing:true,error:null,lastAttempt:new Date().toISOString()};broadcast();try{const snapshot=await query();state={snapshot,refreshing:false,error:null,lastAttempt:state.lastAttempt};try{fs.writeFileSync(path.join(stateDir,'latest-status.json'),JSON.stringify(snapshot,null,2));}catch{}}catch(error){state={...state,refreshing:false,error:error.message};}broadcast();}
+async function refresh(){if(state.refreshing||smoke||installing||quitting)return;state={...state,refreshing:true,error:null,lastAttempt:new Date().toISOString()};broadcast();try{if(reloadRequested){reloadRequested=false;await stopBackend();}const snapshot=await query();state={snapshot,refreshing:false,error:null,lastAttempt:state.lastAttempt};try{fs.writeFileSync(path.join(stateDir,'latest-status.json'),JSON.stringify(snapshot,null,2));}catch{}}catch(error){state={...state,refreshing:false,error:error.message};}broadcast();if(reloadRequested)void refresh();}
 function createWindow(file,options){const win=new BrowserWindow({frame:false,transparent:true,resizable:false,maximizable:false,minimizable:false,fullscreenable:false,skipTaskbar:true,alwaysOnTop:true,show:false,hasShadow:false,backgroundColor:'#00000000',...options,webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});win.setMenu(null);win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',event=>event.preventDefault());win.loadFile(path.join(__dirname,'ui',file));return win;}
 function withDeadline(promise,milliseconds,code){let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error(code),{code})),milliseconds);})]).finally(()=>clearTimeout(timer));}
 async function captureReady(win){
@@ -147,13 +189,18 @@ async function captureReady(win){
 }
 function trusted(event){return [bar,panel,updates].some(w=>w&&!w.isDestroyed()&&w.webContents===event.sender);}
 function updateTrusted(event){return [bar,updates].some(win=>win&&!win.isDestroyed()&&event.sender===win.webContents);}
-ipcMain.handle('state',event=>trusted(event)?{...state,selected,pinned}:null);
+ipcMain.handle('state',event=>control.owned(event)?control.state():trusted(event)?getState():null);
 ipcMain.on('toggle-pin',event=>{if(bar&&!bar.isDestroyed()&&event.sender===bar.webContents)togglePin();});
 ipcMain.on('open-detail',(event,...args)=>{if(trusted(event))openPanel(...args);});
+ipcMain.on('quick-editing',(event,value)=>{
+  if(event.sender!==panel?.webContents)return;
+  quickEditing=value===true;
+  if(quickEditing&&panel.isVisible())panel.focus();
+});
 ipcMain.on('close-detail',event=>{if(trusted(event))closePanel();});
 ipcMain.on('refresh',event=>{if(trusted(event))void refresh();});
 ipcMain.on('menu',event=>{if(trusted(event))menu();});
-ipcMain.on('open-updates',event=>{if(trusted(event))openUpdates();});
+ipcMain.on('open-updates',event=>{if(trusted(event)||control.owned(event))openUpdates();});
 ipcMain.handle('update-state',event=>trusted(event)?updateUiState(updater.getState()):null);
 const cliWindow=event=>updates&&!updates.isDestroyed()&&event.sender===updates.webContents;
 ipcMain.handle('cli-state',event=>cliWindow(event)?cliUpdates.snapshot():null);
@@ -171,7 +218,7 @@ ipcMain.handle('cli-run',(event,id,provider)=>{
   return cliUpdates.run();
 });
 ipcMain.on('open-cli-updates',(event,provider)=>{
-  if(event.sender!==panel?.webContents||!KNOWN_PROVIDERS.includes(provider))return;
+  if((event.sender!==panel?.webContents&&!control.owned(event))||!KNOWN_PROVIDERS.includes(provider))return;
   openUpdates();
   const view=updates.webContents;
   const focus=()=>{if(!view.isDestroyed())view.send('cli-focus',provider);};
@@ -185,17 +232,20 @@ ipcMain.on('dismiss-update-progress',event=>{if(!bar||bar.isDestroyed()||event.s
 ipcMain.handle('update-check',async event=>{if(!updateTrusted(event))return null;await Promise.all([checkUpdates(true),wslUpdates.refresh()]);return updateUiState(updater.getState());});
 ipcMain.handle('update-run',event=>updateTrusted(event)?runUpdate():null);
 ipcMain.handle('update-windows',event=>updateTrusted(event)?runWindowsUpdate():null);
-ipcMain.handle('update-download',event=>updateTrusted(event)?(updateRun?updater.getState():updater.download()):null);
+ipcMain.handle('update-download',event=>!control.busy()&&updateTrusted(event)?(updateRun?updater.getState():updater.download()):null);
 ipcMain.on('update-cancel',event=>{if(updateTrusted(event)){if(unifiedUpdates.isBusy())unifiedUpdates.cancel();else updater.cancel();}});
 ipcMain.handle('update-install',event=>updateTrusted(event)?(updateRun?{started:false,reason:'업데이트가 이미 진행 중입니다.'}:installUpdate()):null);
 if(!smoke&&!verifyLive&&!app.requestSingleInstanceLock())app.quit();else{
   app.on('second-instance',(_event,argv)=>argv.includes('--quit')?app.quit():show());
   app.whenReady().then(async()=>{
+    nativeTheme.themeSource=smoke?'dark':preferences.get().theme;
+    barWidth=preferredWidth();
     const saved=loadPosition();const area=saved?screen.getDisplayNearestPoint(saved).workArea:screen.getPrimaryDisplay().workArea;
-    bar=createWindow('bar.html',barBounds(saved,area));panel=createWindow('detail.html',{width:382,height:452});
+    bar=createWindow('bar.html',barBounds(saved,area,barWidth));panel=createWindow('detail.html',{width:382,height:452});
     applyPin();
     bar.on('move',()=>{if(panel?.isVisible())panel.setBounds(popupBounds(bar.getBounds()));clearTimeout(moveTimer);moveTimer=setTimeout(reposition,250);});
     bar.on('close',event=>{if(!quitting){event.preventDefault();closePanel();bar.hide();}});
+    panel.on('blur',()=>{if(quickEditing)closePanel();});
     panel.on('close',event=>{if(!quitting){event.preventDefault();closePanel();}});
     screen.on('display-removed',reposition);screen.on('display-metrics-changed',reposition);
     const icon=nativeImage.createFromPath(path.join(__dirname,'assets','tray.png'));tray=new Tray(icon);tray.setToolTip('Agent Monitor · 사용량 모니터');tray.on('click',()=>bar.isVisible()?(closePanel(),bar.hide()):show());tray.on('right-click',menu);
@@ -215,7 +265,7 @@ if(!smoke&&!verifyLive&&!app.requestSingleInstanceLock())app.quit();else{
     }else if(!installing){void refresh();refreshTimer=setInterval(()=>void refresh(),60000);}
   }).catch(error=>{console.error(error);app.exit(1);});
 }
-app.on('before-quit',event=>{if(quitting)return;event.preventDefault();quitting=true;clearInterval(refreshTimer);clearInterval(updateTimer);clearInterval(releaseTimer);clearInterval(hoverTimer);clearTimeout(moveTimer);clearTimeout(completionTimer);clearTimeout(collapseTimer);savePosition();cliUpdates.close();unifiedUpdates.close();wslUpdates.close();failPending('앱 종료');tray?.destroy();void stopBackend().finally(()=>app.quit());});
+app.on('before-quit',event=>{if(quitting)return;event.preventDefault();quitting=true;clearInterval(refreshTimer);clearInterval(updateTimer);clearInterval(releaseTimer);clearInterval(hoverTimer);clearTimeout(moveTimer);clearTimeout(completionTimer);clearTimeout(collapseTimer);savePosition();cliUpdates.close();unifiedUpdates.close();wslUpdates.close();failPending('앱 종료');tray?.destroy();void Promise.allSettled([stopBackend(),control.drain()]).finally(()=>app.quit());});
 const smokeOptionalCli={on:false};
 function smokeCliOptions(){
   const completed=new Set();
@@ -394,6 +444,7 @@ async function runSmoke(){
     loginEntry().click();assert.equal(fakeLogin.entry,null);assert.equal(loginEntry().checked,false);
     const realSet=fakeLogin.set;fakeLogin.set=()=>{throw Error('fixture denied');};loginEntry().click();fakeLogin.set=realSet;assert.match(loginNotices.at(-1),/fixture denied/);assert.equal(loginEntry().checked,false);
     assert.equal(fs.readFileSync(settingsFile,'utf8'),savedWindow);assert.deepEqual(bar.getBounds(),savedBounds);
+    await require('./smoke-settings.cjs').smokeControls({bar,panel,control,openPanel,closePanel,captureReady,out});
     openUpdates();await new Promise(resolve=>updates.webContents.isLoading()?updates.webContents.once('did-finish-load',resolve):resolve());
     await smokeCliButtons(assert);
     const fixtureUpdate={phase:'idle',installed:{version:'2.1.0',components:{gateway:'2.1.0',monitor:'1.0.9'}},currentComponents:{gateway:'2.1.0',monitor:'1.1.0'},selected:{version:'2.2.0',components:{gateway:'2.2.0',monitor:'1.1.0'},notes:{gateway:['<img src=x onerror=alert(1)>'],monitor:['업데이트 UI 확인']},publishedAt:now,size:164201607},history:[],localHistory:[],downloaded:false,checkedAt:now};
