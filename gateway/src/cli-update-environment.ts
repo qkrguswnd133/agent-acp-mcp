@@ -48,19 +48,14 @@ function matchesGateway(platform:NodeJS.Platform,installRoot:string,command:unkn
 
 // The unscoped projection is for discovery only. Before using these paths for
 // CLI execution or installation, loadCliEnvironment supplies its installation root.
-export async function savedCliConfiguration(env=process.env,platform=process.platform,installRoot?:string):Promise<Paths[]> {
+export async function savedCliConfiguration(env=process.env,platform=process.platform,installRoot?:string,claudeDesktopDirs?:()=>Promise<string[]>):Promise<Paths[]> {
   const home=(platform==='win32'?env.USERPROFILE:env.HOME)||os.homedir(),settings:Paths[]=[];
   const tomlFiles=[path.join(env.CODEX_HOME||path.join(home,'.codex'),'config.toml'),path.join(home,'.grok','config.toml')];
   const claudeCli=path.join(home,'.claude.json');
   const jsonFiles=[claudeCli,path.join(home,'.gemini','settings.json'),path.join(home,'.gemini','config','mcp_config.json')];
   if(platform==='win32'){
-    if(env.APPDATA)jsonFiles.push(path.join(env.APPDATA,'Claude','claude_desktop_config.json'));
-    if(env.LOCALAPPDATA){
-      const packages=path.join(env.LOCALAPPDATA,'Packages');
-      let names:string[]=[];
-      try{names=await fs.readdir(packages);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
-      for(const n of names.filter(n=>/^Claude_[a-z\d]+$/i.test(n)))jsonFiles.push(path.join(packages,n,'LocalCache','Roaming','Claude','claude_desktop_config.json'));
-    }
+    const {resolveClaudeDesktopConfig}=await import('./app-settings.js');
+    jsonFiles.push(await resolveClaudeDesktopConfig(home,env,claudeDesktopDirs));
   }
   const {parseAppDocument}=await import('./app-settings-document.js');
   for(const file of [...tomlFiles,...jsonFiles]){

@@ -44,7 +44,9 @@ test('settings enumerate locations, register six local hosts, re-read managed va
    assert.ok(text.includes(JSON.stringify([expected])));
   }
  }
- const linux=await readAppSettings({...o,platform:'linux'});
+ let desktopProbes=0;
+ const linux=await readAppSettings({...o,platform:'linux',claudeDesktopDirs:async()=>{desktopProbes++;return [];}});
+ assert.equal(desktopProbes,0);
  assert.equal(linux.length,5);assert.ok(linux.every(r=>r.id!=='claude-desktop'));
 });
 
@@ -135,6 +137,99 @@ test('invalid or sensitive inputs, malformed config, duplicate keys and unrelate
   assert.ok(broken.error);assert.ok(!JSON.stringify(broken).includes('private-value'));
   assert.equal(await fs.readFile(broken.path,'utf8'),text);
  }
+});
+
+const desktopFile='claude_desktop_config.json';
+
+test('Claude-Data registration and Desktop-to-CLI sync leave an empty legacy MSIX profile untouched',async t=>{
+ const {home,get,write,apply}=await fixture(t);
+ const local=path.join(home,'AppData','Local');
+ const legacy=path.join(local,'Packages','Claude_fixture','LocalCache','Roaming','Claude');
+ const current=path.join(local,'Claude-Data','claude_fixture');
+ await Promise.all([legacy,current].map(dir=>fs.mkdir(dir,{recursive:true})));
+ const file=path.join(current,desktopFile);
+ await fs.writeFile(file,'{"keep":true}');
+ const missing=await get('claude-desktop');
+ assert.equal(missing.path,file);assert.equal(missing.registered,false);
+ await apply(item(missing,{CODEX_SPEED:'fast'},true));
+ const desktop=await get('claude-desktop'),cli=await write('claude-cli',config('standard'));
+ assert.equal(desktop.registered,true);assert.equal(desktop.env.CODEX_SPEED,'fast');
+ const before=await fs.readFile(file,'utf8');
+ assert.equal(JSON.parse(before).keep,true);
+ await apply(item(desktop,{}),item(cli,{CODEX_SPEED:desktop.env.CODEX_SPEED}));
+ assert.equal((await get('claude-cli')).env.CODEX_SPEED,'fast');
+ assert.equal(await fs.readFile(file,'utf8'),before);
+ assert.deepEqual(await fs.readdir(legacy),[]);
+});
+
+test('Claude Desktop edits follow the active package, block ambiguity and reject a profile switch even with identical bytes',async t=>{
+ const {home,o,get,apply}=await fixture(t);
+ const local=path.join(home,'AppData','Local');
+ const first=path.join(local,'Claude-Data','claude_first123');
+ const second=path.join(local,'Claude-Data','ClAuDe_second456');
+ const legacy=path.join(home,'AppData','Roaming','Claude');
+ for(const dir of [first,second,legacy]){
+  await fs.mkdir(dir,{recursive:true});
+  await fs.writeFile(path.join(dir,desktopFile),config('standard'));
+ }
+ let active:string[]=[second];
+ o.claudeDesktopDirs=async()=>active;
+ const selected=await get('claude-desktop');
+ assert.equal(selected.path,path.join(second,desktopFile));
+ assert.equal(selected.env.CODEX_SPEED,'standard');
+ const edit=item(selected,{CODEX_SPEED:'fast'});
+ active=[first];
+ await assert.rejects(apply(edit),{code:'CONFIG_STALE'});
+ for(const dirs of [[],[first,second]]){
+  active=dirs;
+  const ambiguous=await get('claude-desktop');
+  assert.ok(ambiguous.error);assert.deepEqual(ambiguous.env,{});
+  await assert.rejects(apply(edit));
+ }
+ for(const dir of [first,second,legacy])assert.deepEqual(await fs.readdir(dir),[desktopFile]);
+ active=[second,second]; // renderer processes report the same directory
+ await apply(edit);
+ assert.equal((await get('claude-desktop')).env.CODEX_SPEED,'fast');
+ for(const dir of [first,legacy])assert.equal(await fs.readFile(path.join(dir,desktopFile),'utf8'),config('standard'));
+});
+
+test('a missing active file is registered only in the selected profile, ignoring unrelated paths and backup files',async t=>{
+ const {home,o,get,apply}=await fixture(t);
+ const local=path.join(home,'AppData','Local'),active=path.join(local,'Claude-Data','claude_primary');
+ const previous=path.join(home,'AppData','Roaming','Claude'),other=path.join(local,'Claude-Data','other_app');
+ for(const dir of [active,previous,other])await fs.mkdir(dir,{recursive:true});
+ await fs.writeFile(path.join(previous,desktopFile),config('standard'));
+ await fs.writeFile(path.join(other,desktopFile),config('fast'));
+ await fs.writeFile(path.join(active,desktopFile+'.bak'),config('fast'));
+ o.claudeDesktopDirs=async()=>[other];
+ assert.equal((await get('claude-desktop')).path,path.join(previous,desktopFile));
+ o.claudeDesktopDirs=async()=>[active];
+ const registration=await get('claude-desktop');
+ assert.equal(registration.registered,false);assert.equal(registration.path,path.join(active,desktopFile));
+ await apply(item(registration,{GROK_EFFORT:'high'},true));
+ assert.equal((await get('claude-desktop')).env.GROK_EFFORT,'high');
+ assert.equal(await fs.readFile(path.join(previous,desktopFile),'utf8'),config('standard'));
+ assert.equal(await fs.readFile(path.join(other,desktopFile),'utf8'),config('fast'));
+ await fs.writeFile(registration.path,'{bad');
+ const broken=await get('claude-desktop');
+ assert.equal(broken.path,registration.path);assert.ok(broken.error);assert.equal(broken.registered,false);
+});
+
+test('Claude-Data folder links cannot redirect an edit outside the profile',async t=>{
+ const {home,o,get,apply}=await fixture(t);
+ const current=path.join(home,'AppData','Local','Claude-Data','claude_fixture');
+ const other=path.join(home,'other');
+ await fs.mkdir(current,{recursive:true});
+ await fs.writeFile(path.join(current,desktopFile),config('standard'));
+ o.claudeDesktopDirs=async()=>[current];
+ const desktop=await get('claude-desktop');
+ assert.ok(desktop.registered);
+ await fs.rename(current,other);
+ await fs.symlink(other,current,process.platform==='win32'?'junction':'dir');
+ assert.ok((await get('claude-desktop')).error);
+ await assert.rejects(apply(item(desktop,{CODEX_SPEED:'fast'})));
+ assert.deepEqual(await fs.readdir(other),[desktopFile]);
+ assert.equal(await fs.readFile(path.join(other,desktopFile),'utf8'),config('standard'));
 });
 
 test('MSIX desktop profile is detected and unsafe linked directories and hardlinked files cannot be edited',async t=>{

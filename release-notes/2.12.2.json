@@ -1,0 +1,8 @@
+{
+  "gateway": [
+    "Windows에서 Claude Desktop이 사용하는 Claude-Data, 기존 MSIX 및 Roaming 폴더를 확인합니다. 설정 조회·저장·동기화와 CLI 업데이트가 동일한 설정 파일을 선택합니다. Linux와 WSL은 기존 Claude CLI 경로를 유지합니다."
+  ],
+  "monitor": [
+    "Claude Desktop에서 선택한 패키지 이름과 전체 설정 경로를 확인할 수 있습니다. 여러 설정 파일의 사용 여부를 구분할 수 없으면 저장을 막고 다시 읽는 방법을 안내합니다."
+  ]
+}

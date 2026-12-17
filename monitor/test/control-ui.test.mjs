@@ -54,7 +54,7 @@ function fixtureApi(overrides={}){
     settingsRead:async(id,start)=>{calls.push(['read',id,start]);return JSON.parse(JSON.stringify(Object.values(files[id])));},
     settingsApply:async(id,edits)=>{calls.push(['apply',id,JSON.parse(JSON.stringify(edits))]);for(const e of edits){const r=files[id][e.id];for(const [k,v] of Object.entries(e.changes)){if(v===null)delete r.env[k];else r.env[k]=v;}if(e.register)r.registered=true;r.revision='r2';}return JSON.parse(JSON.stringify(Object.values(files[id])));},
     state:async()=>({snapshot:{generatedAt:new Date().toISOString(),providers:[{provider:'codex',enabled:true,available:true,authenticated:true,version:'0.178.0',model:'gpt-fixture',quota:{windows:[{id:'five_hour',label:'5시간',usedPercent:36,resetsAt:Date.now()+3600e3},{id:'seven_day',label:'주간',usedPercent:92,resetsAt:null}],credits:{hasCredits:true,unlimited:false,balance:'12.40'}}}]},
-      preferences:{theme:'system',pinned:true,startup:false,showNames:true,showWeekly:true,visible:['codex']},appVersion:'1.8.0',gatewayVersion:'2.12.0'}),
+      preferences:{theme:'system',pinned:true,startup:false,showNames:true,showWeekly:true,visible:['codex']},appVersion:'1.8.2',gatewayVersion:'2.12.2'}),
     onState:cb=>{api.listeners.state=cb;return()=>{};},onSettingsFocus:cb=>{api.listeners.focus=cb;return()=>{};},
     savePreferences:async patch=>{calls.push(['prefs',JSON.parse(JSON.stringify(patch))]);return {theme:'system',pinned:true,startup:false,showNames:true,showWeekly:true,visible:['codex'],...patch};},
     openUpdates:()=>calls.push(['openUpdates']),openCliUpdates:p=>calls.push(['openCliUpdates',p]),...overrides};
@@ -123,7 +123,7 @@ test('first render shows the five apps, environments, categories and real versio
   const app=await boot();
   const text=app.text();
   for(const label of ['Codex','Claude','Grok Build','Gemini CLI','Antigravity CLI'])assert.ok(text.includes(label),label);
-  assert.ok(text.includes('MCP 2.12.0 · 앱 1.8.0'));
+  assert.ok(text.includes('MCP 2.12.2 · 앱 1.8.2'));
   const target=app.byF('target');
   assert.deepEqual(target.children.map(o=>o.textContent),['Windows','WSL · Dev']);
   assert.equal(app.context.document.documentElement.getAttribute('data-theme'),null,'system theme leaves the attribute off');
@@ -132,6 +132,19 @@ test('first render shows the five apps, environments, categories and real versio
   assert.ok(app.byF('picker'),'app dropdown exists');
   assert.equal(app.all().filter(n=>n.className.includes('choice')).length,5);
   assert.equal(app.byF('nav:codex').getAttribute('aria-current'),'page');
+});
+
+test('Claude-Data profile shows its full file on hover and unresolved profiles cannot register',async()=>{
+  const app=await boot();
+  const desktop=app.api.files.windows['claude-desktop'];
+  desktop.path='/profile/AppData/Local/Claude-Data/claude_demo/claude_desktop_config.json';
+  await app.click(app.byF('reload'));await app.click(app.byF('picker'));await app.click(app.byF('grp:claude'));
+  assert.ok(app.text().includes('Claude-Data / claude_demo'));
+  assert.ok(app.all().some(n=>n.getAttribute('title')===desktop.path));
+  Object.assign(desktop,{error:'사용할 앱만 실행하고 다시 읽어 주세요.',registered:false,path:''});
+  await app.click(app.byF('reload'));
+  assert.ok(app.text().includes('경로 확인 필요'));assert.ok(app.text().includes(desktop.error));
+  assert.ok(!app.byF('register'));assert.ok(!app.byF('compare-open'));
 });
 
 test('Windows telemetry from state is shown; WSL never receives it',async()=>{
@@ -285,7 +298,7 @@ test('update links call openUpdates and openCliUpdates; focus events navigate to
   await app.click(app.byF('nav:update'));
   await app.click(app.byF('open-updates'));await app.click(app.byF('cli-update:gemini'));
   assert.deepEqual(app.api.calls.filter(c=>c[0].startsWith('open')),[['openUpdates'],['openCliUpdates','gemini']]);
-  assert.ok(app.text().includes('2.12.0'));
+  assert.ok(app.text().includes('2.12.2'));
   app.api.listeners.focus('agy');await flush();
   assert.equal(app.byF('nav:agy').getAttribute('aria-current'),'page');
   await app.click(app.byF('nav:codex'));await app.click(app.byF('cli-update:codex'));

@@ -4,10 +4,11 @@ import os from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
 import {acquireMaintenanceLock} from './maintenance-lock.js';
 import {parseAppDocument} from './app-settings-document.js';
+import {runningClaudeDesktopDirs} from './claude-desktop-process.js';
 
 const appIds=['codex','claude-desktop','claude-cli','grok','gemini','agy'] as const;
 export type AppId=typeof appIds[number];
-export type AppOptions={home?:string;platform?:'win32'|'linux';env?:NodeJS.ProcessEnv;gatewayRoot:string;nodePath:string};
+export type AppOptions={home?:string;platform?:'win32'|'linux';env?:NodeJS.ProcessEnv;gatewayRoot:string;nodePath:string;claudeDesktopDirs?:()=>Promise<string[]>};
 export type AppRecord={id:AppId;path:string;revision:string;registered:boolean;env:Record<string,string>;error?:string};
 export type AppEdit={id:AppId;revision:string;changes:Record<string,string|null>;register?:boolean};
 const messages={
@@ -83,7 +84,7 @@ function basePath(o:AppOptions,id:AppId){
   case 'claude-cli':return path.join(home,'.claude.json');
   case 'gemini':return path.join(home,'.gemini','settings.json');
   case 'agy':return path.join(home,'.gemini','config','mcp_config.json');
-  case 'claude-desktop':return path.join(env.APPDATA||path.join(home,'AppData','Roaming'),'Claude','claude_desktop_config.json');
+  case 'claude-desktop':return path.join(roamingClaude(home,env),desktopFile);
  }
 }
 const maxBytes=16*1024*1024;
@@ -110,25 +111,55 @@ async function inspect(file:string,kind:'dir'|'file',createDirs=false){
  }
  return fail('CONFIG_UNSAFE');
 }
-async function locate(o:AppOptions,id:AppId){
- const fallback=basePath(o,id);
- if(id!=='claude-desktop')return fallback;
- if(platform(o)!=='win32')fail('CONFIG_INVALID');
- const packages=path.join(environment(o).LOCALAPPDATA||path.join(homeOf(o),'AppData','Local'),'Packages');
- if(!await inspect(packages,'dir'))return fallback;
- const candidates:string[]=[],existing:string[]=[];
- for(const name of await fs.readdir(packages)){
-  if(!/^Claude_[a-z\d]+$/i.test(name))continue;
-  const root=path.join(packages,name,'LocalCache','Roaming','Claude');
-  const candidate=path.join(root,'claude_desktop_config.json');
-  if(await inspect(candidate,'file'))existing.push(candidate);
-  if(await inspect(root,'dir'))candidates.push(candidate);
+const desktopFile='claude_desktop_config.json';
+const roamingClaude=(home:string,env:NodeJS.ProcessEnv)=>path.join(env.APPDATA||path.join(home,'AppData','Roaming'),'Claude');
+function ambiguousDesktop():never{
+ throw new ConfigError('CONFIG_UNSAFE','Claude Desktop 설정 경로가 여러 개입니다. 사용할 앱만 실행하고 다시 읽어 주세요.');
+}
+
+// The settings editor, Monitor and saved CLI lookup must resolve exactly the
+// same profile. A process hint may select a known directory, never add one.
+export async function resolveClaudeDesktopConfig(home:string,env:NodeJS.ProcessEnv,probe?:AppOptions['claudeDesktopDirs']){
+ const local=env.LOCALAPPDATA||path.join(home,'AppData','Local');
+ const roaming=roamingClaude(home,env);
+ const roots:string[]=[];
+ for(const [parent,suffix] of [['Claude-Data',''],['Packages','LocalCache/Roaming/Claude']] as const){
+  const dir=path.join(local,parent);
+  if(!await inspect(dir,'dir'))continue;
+  for(const family of await fs.readdir(dir)){
+   if(!/^claude_[a-z\d]+$/i.test(family))continue;
+   const profile=path.join(dir,family,suffix);
+   if(await inspect(profile,'dir'))roots.push(profile);
+  }
  }
- if(existing.length>1)fail('CONFIG_UNSAFE');
+ if(await inspect(roaming,'dir'))roots.push(roaming);
+ if(roots.length>1){
+  // Isolated profiles must never borrow the signed-in user's active app.
+  const observe=probe??(samePath(home,os.homedir())?runningClaudeDesktopDirs:undefined);
+  const active=observe?await observe().catch(()=>[]):[];
+  const selected=roots.filter(root=>active.some(dir=>path.isAbsolute(dir)&&samePath(dir,root)));
+  if(selected.length>1)ambiguousDesktop();
+  if(selected.length===1){
+   const file=path.join(selected[0],desktopFile);
+   await inspect(file,'file');
+   return file;
+  }
+ }
+ const files=roots.map(dir=>path.join(dir,desktopFile));
+ const existing:string[]=[];
+ for(const file of files)if(await inspect(file,'file'))existing.push(file);
+ if(existing.length>1)ambiguousDesktop();
  if(existing.length===1)return existing[0];
- if(await inspect(fallback,'file'))return fallback;
- if(candidates.length>1)fail('CONFIG_UNSAFE');
- return candidates[0]??fallback;
+ // Both app-data layouts can remain as empty directories after migration.
+ // Require a live selection before creating a new file in that case.
+ if(files.length>1)ambiguousDesktop();
+ return files[0]??path.join(roaming,desktopFile);
+}
+
+async function locate(o:AppOptions,id:AppId){
+ if(id!=='claude-desktop')return basePath(o,id);
+ if(platform(o)!=='win32')fail('CONFIG_INVALID');
+ return resolveClaudeDesktopConfig(homeOf(o),environment(o),o.claudeDesktopDirs);
 }
 function hash(file:string,raw:Buffer|undefined){
  return createHash('sha256').update(file).update(raw?'\0present':'\0absent').update(raw??'').digest('hex');
@@ -153,8 +184,8 @@ function document(file:string,raw:Buffer|undefined){
   return parseAppDocument(input,format);
  }catch{fail('CONFIG_INVALID');}
 }
-async function snapshot(o:AppOptions,id:AppId){
- const file=await locate(o,id),raw=await bytes(file),doc=document(file,raw);
+async function snapshot(o:AppOptions,id:AppId,selected?:string){
+ const file=selected??await locate(o,id),raw=await bytes(file),doc=document(file,raw);
  // A different service can legitimately own the generic name "agent".
  // Never reveal its env, replace its launch command or assume equivalence.
  if(doc.registered){
@@ -172,8 +203,9 @@ async function snapshot(o:AppOptions,id:AppId){
 export async function readAppSettings(o:AppOptions):Promise<AppRecord[]>{
  const ids=appIds.filter(id=>id!=='claude-desktop'||platform(o)==='win32');
  return Promise.all(ids.map(async id=>{
-  try{return (await snapshot(o,id)).record;}
-  catch(error){return {id,path:basePath(o,id),revision:'',registered:false,env:{},error:cleanError(error).message};}
+  let file='';
+  try{file=await locate(o,id);return (await snapshot(o,id,file)).record;}
+  catch(error){return {id,path:file,revision:'',registered:false,env:{},error:cleanError(error).message};}
  }));
 }
 async function durableNew(file:string,data:Buffer){
@@ -222,6 +254,12 @@ async function rollback(o:AppOptions,p:Prepared){
  }finally{await fs.unlink(restore).catch(()=>{});}
 }
 async function transaction(o:AppOptions,edits:AppEdit[]){
+ // Share native discovery during staging, then refresh immediately before
+ // each replacement. Never reuse a previous settings screen's profile.
+ let observed:Promise<string[]>|undefined;
+ if(platform(o)==='win32'&&!o.claudeDesktopDirs&&samePath(homeOf(o),os.homedir())){
+  o={...o,claudeDesktopDirs:()=>observed??=runningClaudeDesktopDirs()};
+ }
  const folder=path.join(homeOf(o),'.agent-acp-mcp');
  await inspect(folder,'dir',true);
  const lease=await acquireMaintenanceLock(path.join(folder,'app-settings.lock'),{operation:'settings'}).catch(()=>fail('CONFIG_BUSY'));
@@ -249,6 +287,7 @@ async function transaction(o:AppOptions,edits:AppEdit[]){
    staged.push(p);
   }
   for(const p of staged){
+   observed=undefined;
    await lease.assertOwned();
    if(hash(p.temp,await bytes(p.temp))!==hash(p.temp,p.data))fail('CONFIG_STALE');
    await recheck();
@@ -257,6 +296,7 @@ async function transaction(o:AppOptions,edits:AppEdit[]){
    committed.push(p);
    if(!p.raw)await fs.unlink(p.temp);
   }
+  observed=undefined;
   const records=await readAppSettings(o);
   await recheck();
   return records;

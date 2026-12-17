@@ -13,7 +13,12 @@ function fixture(){
   const opts={home,env:{},platform:'win32',nodePath:path.join(home,'bin','node.exe'),gatewayRoot:root};
   const module=()=>import(pathToFileURL(path.join(root,'dist','src','app-settings.js')).href);
   const seed=async()=>{
+    const current=path.join(home,'AppData','Local','Claude-Data','claude_fixture');
+    const old=path.join(home,'AppData','Local','Packages','Claude_fixture','LocalCache','Roaming','Claude');
+    for(const folder of [current,old])await fs.promises.mkdir(folder,{recursive:true});
+    await fs.promises.writeFile(path.join(current,'claude_desktop_config.json'),'{}');
     const store=await module(),list=await store.readAppSettings(opts);
+    assert.equal(list.find(row=>row.id==='claude-desktop').path,path.join(current,'claude_desktop_config.json'));
     const initial={'codex':{CLAUDE_EFFORT:'high'},'claude-desktop':{CODEX_MODEL:'gpt-6-astra',CODEX_EFFORT:'high',GROK_EFFORT:'xhigh'},'claude-cli':{CODEX_EFFORT:'medium',GROK_EFFORT:'high'}};
     for(const row of list)if(initial[row.id])await store.applyAppSettings(opts,[{id:row.id,revision:row.revision,changes:initial[row.id],register:true}]);
     return store;
@@ -59,6 +64,7 @@ async function smokeControls({bar,panel,control,openPanel,closePanel,captureRead
     await click('picker');await click('grp:claude');await click('nav:codex');
     await click('theme:dark');
     await until(()=>run("matchMedia('(prefers-color-scheme:dark)').matches"),'dark mode');
+    assert(await run("document.querySelector('.location code')?.title.includes('Claude-Data')"));
     await shot('control-desktop');
     await click('compare-open');await click('all:cli');await click('compare-cancel');
     await click('scope:both');await click('all:desktop');await click('pick:CODEX_EFFORT:cli');
@@ -68,6 +74,7 @@ async function smokeControls({bar,panel,control,openPanel,closePanel,captureRead
     const checkPair=async()=>{
       const rows=(await read()).filter(row=>row.id.startsWith('claude-'));
       assert.equal(rows.length,2);
+      assert.match(rows.find(row=>row.id==='claude-desktop').path,/Claude-Data[\\/]claude_fixture[\\/]claude_desktop_config\.json$/);
       for(const {env} of rows){
         assert.equal(env.CODEX_MODEL,'gpt-6-astra');
         assert.equal(env.CODEX_EFFORT,'medium');

@@ -72,6 +72,26 @@ test('offline Gateway path discovery reads registered CLI overrides exclusively'
  assert.deepEqual((await savedCliConfiguration(sample,'win32')).at(-1),{GROK_CLI:'/opt/grok'});
  assert.deepEqual(cliHostPaths({PATH:'C:/cli',TOKEN:'secret'}),{PATH:'C:/cli'});
 });
+test('CLI updater reads only the selected Claude Desktop profile and never scans it on Linux',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'agent-acp-desktop-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const env={HOME:dir,USERPROFILE:dir,APPDATA:path.join(dir,'roaming'),LOCALAPPDATA:path.join(dir,'local')};
+ const data=path.join(env.LOCALAPPDATA,'Claude-Data','claude_test123');
+ const old=path.join(env.LOCALAPPDATA,'Packages','Claude_test123','LocalCache','Roaming','Claude');
+ const root='D:/Apps/Agent ACP MCP',entry=path.win32.join(root,'dist/src/index.js');
+ const write=async(folder:string,exe:string)=>fs.writeFile(path.join(folder,'claude_desktop_config.json'),
+  JSON.stringify({mcpServers:{agent:{command:'node',args:[entry],env:{CLAUDE_CLI:exe,SECRET:'private-value'}}}}));
+ await Promise.all([old,data].map(folder=>fs.mkdir(folder,{recursive:true})));
+ await write(data,'current');
+ assert.deepEqual(await savedCliConfiguration(env,'win32',root),[{CLAUDE_CLI:'current'}]);
+ await write(old,'legacy');
+ await assert.rejects(savedCliConfiguration(env,'win32',root,async()=>[]));
+ assert.deepEqual(await savedCliConfiguration(env,'win32',root,async()=>[data]),[{CLAUDE_CLI:'current'}]);
+ assert.deepEqual(await savedCliConfiguration(env,'win32',root,async()=>[old]),[{CLAUDE_CLI:'legacy'}]);
+ let probes=0;
+ assert.deepEqual(await savedCliConfiguration(env,'linux',undefined,async()=>{probes++;return [data];}),[]);
+ assert.equal(probes,0);
+});
 for(const platform of ['win32','linux'] as const){
  test('offline '+platform+' excludes other same-name MCP servers before trusting CLI overrides',async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'agent-acp-owner-'));

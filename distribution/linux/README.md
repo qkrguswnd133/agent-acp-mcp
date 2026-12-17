@@ -1,5 +1,9 @@
 # Linux Gateway installation and updates
 
+## 배포 2.12.2
+
+Linux와 WSL은 Gateway 2.12.2를 사용합니다. Windows 전용 Claude Desktop 경로 탐색은 Linux에서 실행하지 않습니다. Claude Code는 각 Linux 사용자의 `~/.claude.json`을 읽습니다.
+
 ## 배포 2.12.1
 
 Linux 패키지에는 Gateway 2.12.0과 업데이트된 설치기가 포함됩니다. 유지보수 요청에 응답하지 않은 Gateway의 PID를 표시합니다. WSL의 유휴 상태 갱신 제한은 5초입니다. Windows Monitor 1.8.0 이하에서 전체 업데이트가 잘못 보류되면 **개별 업데이트 → Windows만 업데이트**를 먼저 실행하고, Monitor 1.8.1이 다시 열리면 전체 업데이트를 실행하세요. 독립 Linux에서는 기존처럼 `agent-acp update`를 사용합니다.

@@ -212,7 +212,8 @@
   }
   function groupDetail(group){
     if(group.id==='claude')return store.isWindows()?'Desktop · CLI · 양쪽 동일하게 적용':'WSL · CLI';
-    return record(group.records[0])?.path||'설정 파일 경로 확인 중';
+    const first=record(group.records[0]);
+    return first?.path||(first?.error?'설정 경로 확인 필요':'설정 파일 경로 확인 중');
   }
   function targetsBar(){
     const info=store.groupInfo(),t=store.data(),ids=store.activeIds();
@@ -243,9 +244,11 @@
     else if(rec0.error)status=h('span',{class:'unregistered'},dot('warn'),'설정 파일 오류');
     else status=ids.every(id=>record(id)?.registered)?h('span',{class:'registered'},dot(),'MCP 등록됨'):h('span',{class:'unregistered'},dot('off'),'MCP 미등록');
     const location=h('div',{class:'location','aria-live':'off'},status,ids.map(id=>{
-      const full=record(id)?.path||'경로 확인 중';
+      const entry=record(id);
+      const full=entry?.path||(entry?.error?'경로 확인 필요':'경로 확인 중');
       const pieces=full.split(/[\\/]/);
-      const short=pieces.length>3?'…/'+pieces.slice(-2).join('/'):full;
+      const modern=id==='claude-desktop'&&pieces.at(-3)?.toLowerCase()==='claude-data';
+      const short=modern?'Claude-Data / '+pieces.at(-2):pieces.length>3?'…/'+pieces.slice(-2).join('/'):full;
       return h('code',{title:full},(ids.length>1?M.RECORD_LABELS[id]+' · ':'')+short);
     }));
     const editable=['codex','claude','grok','gemini','agy','route'].includes(S.page)&&!S.compare;
@@ -334,7 +337,7 @@
     const missing=ids.find(id=>!record(id));
     if(missing)return h('div',{class:'state-card'},h('h3',null,M.RECORD_LABELS[missing]+' 설정 정보 없음'),h('p',null,'이 환경에서 해당 설정 파일 정보를 받지 못했습니다. 다시 읽거나 다른 앱을 선택하세요.'),btn('다시 읽기',()=>store.loadTarget(S.targetId),{class:'plain'}));
     const broken=ids.find(id=>record(id).error);
-    if(broken)return h('div',{class:'state-card'},h('h3',null,M.RECORD_LABELS[broken]+' 설정 파일 오류'),h('p',null,record(broken).error),h('small',null,'파일을 직접 고친 뒤 다시 읽어 주세요. 오류가 있는 동안에는 저장하거나 동기화하지 않습니다.'),btn('다시 읽기',()=>store.loadTarget(S.targetId),{class:'plain'}));
+    if(broken)return h('div',{class:'state-card'},h('h3',null,M.RECORD_LABELS[broken]+' 설정 파일 오류'),h('p',null,record(broken).error),h('small',null,'설정을 다시 읽어 주세요. 오류가 있는 동안에는 저장하거나 동기화하지 않습니다.'),btn('다시 읽기',()=>store.loadTarget(S.targetId),{class:'plain'}));
     return children();
   }
   function agentPage(provider){

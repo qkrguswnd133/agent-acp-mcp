@@ -1,5 +1,17 @@
 # 설치, 업데이트, 릴리스
 
+## 2.12.2 Claude Desktop 설정 경로
+
+Windows Monitor에서 **Claude → Desktop**을 선택하면 `Claude-Data`와 패키지 이름이 표시됩니다. 경로 위에 마우스를 올리면 설정 파일의 전체 경로를 볼 수 있습니다. 기존 파일을 복사하거나 MCP를 다시 등록할 필요가 없습니다.
+
+설정 조회·저장, Desktop과 CLI 동기화, CLI 업데이트의 저장된 설정 조회는 같은 규칙으로 다음 위치의 `claude_desktop_config.json`을 찾습니다.
+
+- `%LOCALAPPDATA%\Claude-Data\claude_<패키지 ID>`
+- `%LOCALAPPDATA%\Packages\Claude_<패키지 ID>\LocalCache\Roaming\Claude`
+- `%APPDATA%\Claude`
+
+후보가 여럿이면 현재 Windows 세션에서 실행 중인 Claude Desktop의 사용자 데이터 폴더를 우선합니다. 실행 경로를 확인하지 못하면 기존 설정 파일이 한 곳에만 있을 때 그 파일을 사용합니다. 여러 설정이 겹치면 저장을 중단합니다. 사용할 Claude Desktop만 실행한 뒤 **다시 읽기**를 누르세요. Claude Code의 `~/.claude.json`과 WSL·Linux의 설정은 계속 별도로 관리합니다.
+
 ## 2.12.1 전체 업데이트 보류 오류 수정
 
 Windows에서 유휴 Gateway의 시작 기록이 5초 이상 지났다는 이유로 전체 업데이트가 보류되던 문제를 수정했습니다. Linux·WSL은 기존의 5초 상태 갱신 검사를 유지합니다. 업데이트를 막는 작업이나 프로세스가 있으면 해당 환경에 사유와 확인 가능한 PID가 표시됩니다.
@@ -16,7 +28,7 @@ Windows에서 유휴 Gateway의 시작 기록이 5초 이상 지났다는 이유
 
 Windows에서 **Claude**를 선택하고 **Desktop**, **CLI**, **양쪽 동일하게 적용** 중 하나를 고릅니다. 두 파일에 모두 MCP가 등록되어 있으면 관리 대상 설정의 기본값까지 반영해 차이를 표시합니다. **비교·동기화**에서 Desktop 또는 CLI 값을 일괄 선택하거나 항목별로 고른 뒤 **변경 내용 확인**을 누르세요. 마지막으로 저장을 확인한 경우에만 반영합니다. 이후 한쪽에서 바꾼 값이 자동으로 복제되지는 않습니다.
 
-- Desktop은 `%APPDATA%\Claude\claude_desktop_config.json`과 MSIX 설치 경로를 확인합니다. CLI는 `~/.claude.json`을 사용합니다. 다른 앱의 대상은 Codex `~/.codex/config.toml`, Grok `~/.grok/config.toml`, Gemini CLI `~/.gemini/settings.json`, Antigravity `~/.gemini/config/mcp_config.json`입니다.
+- Desktop은 위의 Claude Desktop 설정 경로를 확인합니다. CLI는 `~/.claude.json`을 사용합니다. 다른 앱의 대상은 Codex `~/.codex/config.toml`, Grok `~/.grok/config.toml`, Gemini CLI `~/.gemini/settings.json`, Antigravity `~/.gemini/config/mcp_config.json`입니다.
 - 기존 등록에서는 `agent` 서버의 지원되는 MCP 환경 변수만 편집합니다. 로그인 정보와 다른 서버 설정은 유지합니다. 경로나 파일 형식을 확인할 수 없을 때는 저장을 막습니다. 비교 도중 파일이 바뀌면 **다시 읽기** 후 재검토하세요.
 - 기존 파일은 같은 폴더의 `<파일명>.agent-acp-<ID>.bak`으로 백업합니다. 저장 중 오류가 나면 원상 복구를 시도합니다. 백업에는 원본 인증 정보가 포함될 수 있어 외부에 공유하지 마세요.
 - WSL의 Claude CLI는 Windows와 독립적으로 관리합니다. 독립 Linux에서는 `agent-acp settings list --json`으로 각 앱의 `id`와 `revision`을 확인하고 `agent-acp settings apply --json`의 표준 입력으로 `{"edits":[{"id":"claude-cli","revision":"조회한 값","changes":{"CODEX_EFFORT":"high"}}]}` 형식의 JSON을 전달합니다. 새로 등록하려면 해당 항목에 `"register":true`를 추가합니다.
@@ -66,7 +78,7 @@ MCP 서버 `env`에 `CODEX_SPEED`, `CLAUDE_SPEED`, `GROK_SPEED`를 지정할 수
 
 ## 2.6.0 Linux / WSL 업데이트
 
-현재 배포는 **2.12.1**, Gateway는 **2.12.0**, Windows Monitor는 **1.8.1**입니다. **전체 업데이트** 버튼으로 설치된 WSL Gateway들을 먼저 업데이트하고 Windows Gateway·Monitor를 마지막에 업데이트합니다. 설치 전에 모든 대상의 작업 상태를 확인합니다. [통합 업데이트 안내](UNIFIED-UPDATE.md)를 확인하세요. Linux·WSL의 최초 설치는 [Linux 설치 설명](https://github.com/qkrguswnd133/agent-acp-mcp/blob/main/distribution/linux/README.md)을 따릅니다. Linux에는 Gateway만 설치하며 Windows ZIP이나 Node 모듈을 임의 복사하지 않습니다.
+현재 배포는 **2.12.2**, Gateway는 **2.12.2**, Windows Monitor는 **1.8.2**입니다. **전체 업데이트** 버튼으로 설치된 WSL Gateway들을 먼저 업데이트하고 Windows Gateway·Monitor를 마지막에 업데이트합니다. 설치 전에 모든 대상의 작업 상태를 확인합니다. [통합 업데이트 안내](UNIFIED-UPDATE.md)를 확인하세요. Linux·WSL의 최초 설치는 [Linux 설치 설명](https://github.com/qkrguswnd133/agent-acp-mcp/blob/main/distribution/linux/README.md)을 따릅니다. Linux에는 Gateway만 설치하며 Windows ZIP이나 Node 모듈을 임의 복사하지 않습니다.
 
 **2.7.0 도구 변경:** cleanup·forget·migrate·recover는 dry_run도 `operation_id`를 즉시 반환합니다. `agent_operation_status`로 완료/실패와 결과를 확인하세요. `background=false`는 기존 동기 동작을 선택하지만 큰 폴더에서는 호스트 요청 제한에 걸릴 수 있습니다. `verbose=true`도 전체 결과의 artifact 경로를 반환합니다. 업데이트 후 MCP를 재연결하고 배포본의 Parent 지침을 병합하세요. 현재 개인 설정·지침은 자동 변경하지 않습니다.
 

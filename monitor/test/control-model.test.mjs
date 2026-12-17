@@ -36,7 +36,7 @@ function fixture(initial={}){
       }
       return clone(Object.values(files[id]));
     },
-    state:async()=>({snapshot:{providers:[]},preferences:{theme:'dark',pinned:true,startup:false,showNames:true,showWeekly:false,visible:['codex','claude']},appVersion:'1.8.0',gatewayVersion:'2.12.0',focusProvider:'grok'}),
+    state:async()=>({snapshot:{providers:[]},preferences:{theme:'dark',pinned:true,startup:false,showNames:true,showWeekly:false,visible:['codex','claude']},appVersion:'1.8.2',gatewayVersion:'2.12.2',focusProvider:'grok'}),
     savePreferences:async patch=>({theme:'dark',pinned:true,startup:false,showNames:true,showWeekly:false,visible:['codex','claude'],...patch})
   });
   return self;
@@ -50,7 +50,7 @@ async function boot(initial){
 test('init loads targets, app state and Windows records; focusProvider selects a page',async()=>{
   const {api,S,store}=await boot();
   assert.deepEqual(S.targets.map(t=>t.id),['windows','wsl:Ubuntu','wsl:Idle']);
-  assert.equal(S.gatewayVersion,'2.12.0');assert.equal(S.prefs.theme,'dark');assert.deepEqual(S.prefs.visible,['codex','claude']);
+  assert.equal(S.gatewayVersion,'2.12.2');assert.equal(S.prefs.theme,'dark');assert.deepEqual(S.prefs.visible,['codex','claude']);
   assert.equal(S.page,'grok');
   assert.deepEqual(api.calls[0],['read','windows',false]);
   assert.equal(store.rec('codex').env.CODEX_MODEL,'auto');
