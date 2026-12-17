@@ -9,9 +9,10 @@ import {loadCliEnvironment} from './cli-update-environment.js';
 import {isDelegatedProcess} from './process.js';
 import type {CliInspection} from './cli-update-providers.js';
 
-const providers:ProviderName[]=['grok','claude','codex'];
+import {providerNames as providers} from './types.js';
+import {visibleProviders} from './config.js';
 const uuid=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
-const usage='agent-acp cli list | update <grok|claude|codex|--all> | status [--json]';
+const usage='agent-acp cli list | update <grok|claude|codex|gemini|agy|--all> | status [--json]';
 type Phase=CliInspection['status']|'checking'|'updating'|'verifying'|'updated'|'blocked';
 type Row=Omit<CliInspection,'status'> & {status:Phase;retryable?:boolean;previousVersion?:string|null;verifiedVersion?:string|null};
 interface Snapshot {busy:boolean;operationId:string|null;rows:Row[];updatedAt?:string}
@@ -29,7 +30,7 @@ interface Dependencies {
 export function parseCliArgs(argv:string[]):Options {
   const [command,...args]=argv;
   if(!['list','update','status'].includes(command))throw Error(usage);
-  let targets:ProviderName[]=providers;
+  let targets=visibleProviders();
   if(command==='update'){
     const target=args.shift();
     if(target!=='--all'){
@@ -156,6 +157,8 @@ export async function runCliMain(argv:string[]){
     if(options.command==='status')snapshot=await getStatus(journal,options.operationId);
     else{
       const conflicts=await loadCliEnvironment(installRoot,state);
+      if(options.command==='list'||argv[1]==='--all')options.targets=visibleProviders();
+      if(options.command==='update'&&options.targets.some(p=>!visibleProviders().includes(p)))throw Error('Enable this Google CLI in the Gateway configuration before updating.');
       const {inspectCli,applyCli,sameCliInstallation}=await import('./cli-update-providers.js');
       const {withCliUpdateLock,withProviderCliUse}=await import('./cli-update-lock.js');
       snapshot=await executeCli(options,{journal,sameInstallation:sameCliInstallation,apply:applyCli,lock:withCliUpdateLock,read:withProviderCliUse,inspect:async p=>conflicts.has(p)?{...blank(p),status:'manual',message:conflicts.get(p)}:inspectCli(p)});

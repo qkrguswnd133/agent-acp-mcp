@@ -5,6 +5,16 @@ command = "/absolute/path/to/node"
 args = ["/home/USERNAME/.local/share/agent-acp-mcp/dist/src/index.js"]
 
 [mcp_servers.agent.env]
+# Optional, independent Google CLI providers. Use Google sign-in, not API keys.
+GEMINI_ENABLED = "false"
+AGY_ENABLED = "false"
+# default uses the CLI default. auto requires parent selection + selection_reason.
+GEMINI_MODEL = "default"
+AGY_MODEL = "default"
+# default, auto, none, low, medium, high, xhigh, max (model support varies).
+AGY_EFFORT = "default"
+# Set GEMINI_CLI and AGY_CLI to absolute paths only if discovery fails.
+
 # Host identity is negotiated over MCP; there is no manual host override.
 AGENT_MCP_STATE_DIR = "/home/USERNAME/.local/state/agent-acp-mcp"
 # Preserve an existing custom state directory when upgrading.

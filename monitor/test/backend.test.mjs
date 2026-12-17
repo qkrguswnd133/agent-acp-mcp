@@ -213,3 +213,61 @@ test('active speed metadata stays on its own run and settled results outrank sam
   lastRun=(await monitor.status()).providers[2].lastRun;
   assert.equal(lastRun.status,'completed');assert.equal(lastRun.model,'settled-model');assert.equal(lastRun.executionSpeed,null);assert.equal(lastRun.sessionId,null);
 });
+
+test('optional gemini and agy stay out of the default snapshot and are never reported without explicit opt-in',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'agent-monitor-optional-off-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  let calls=0;const adapter={status:async()=>{calls++;return {enabled:true};}};
+  for(const env of [{},{GEMINI_ENABLED:'false',AGY_ENABLED:'0'},{GEMINI_ENABLED:'maybe'}]){
+    const monitor=createMonitor({gatewayRoot:dir,home:dir,env:{...env,GROK_ENABLED:'false',CLAUDE_ENABLED:'false',CODEX_ENABLED:'false'},adapters:{gemini:adapter,agy:adapter}});
+    assert.deepEqual((await monitor.status()).providers.map(p=>p.provider),['grok','claude','codex']);
+  }
+  assert.equal(calls,0);
+});
+test('optional providers use the shared adapter interface and keep unknown quota honest',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'agent-monitor-optional-on-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const seen=[];
+  const adapters={
+    gemini:{status:async force=>{seen.push(['gemini',force]);return {enabled:true,available:true,authenticated:true,subscriptionAuth:true,version:'0.9.0',modelPolicy:'gemini-pro',account:{status:'authenticated',email:'person@example.com',source:'gemini_cli',observedAt:new Date().toISOString()},quota:{state:'unknown',usedPercent:0,source:'unavailable'}};}},
+    agy:{status:async force=>{seen.push(['agy',force]);return {enabled:true,available:false,authenticated:'unknown',reason:'CLI not found'};}}
+  };
+  const monitor=createMonitor({gatewayRoot:dir,home:dir,env:{GEMINI_ENABLED:'true',AGY_ENABLED:'TRUE',GEMINI_MODEL:'ignored-when-adapter-reports',GROK_ENABLED:'false',CLAUDE_ENABLED:'false',CODEX_ENABLED:'false'},adapters});
+  const {providers}=await monitor.status();
+  assert.deepEqual(providers.map(p=>p.provider),['grok','claude','codex','gemini','agy']);assert.deepEqual(seen,[['gemini',false],['agy',false]]);
+  const [gemini,agy]=providers.slice(3);
+  assert.equal(gemini.enabled,true);assert.equal(gemini.version,'0.9.0');assert.equal(gemini.modelPolicy,'gemini-pro');assert.equal(gemini.account.email,'person@example.com');
+  assert.equal(gemini.quota.state,'unknown');assert.equal(agy.available,false);assert.equal(agy.authenticated,'unknown');assert.equal(agy.account.email,null);assert.equal(agy.quota.usedPercent,null);assert.equal(agy.reason,'Provider status incomplete');
+});
+test('an enabled optional provider without a gateway module reports a safe unavailable reason',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'agent-monitor-optional-missing-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const monitor=createMonitor({gatewayRoot:dir,home:dir,env:{GEMINI_ENABLED:'true',GROK_ENABLED:'false',CLAUDE_ENABLED:'false',CODEX_ENABLED:'false'},adapters:{}});
+  const gemini=(await monitor.status()).providers.find(p=>p.provider==='gemini');
+  assert.equal(gemini.enabled,true);assert.equal(gemini.reason,'Provider module unavailable');assert.equal(gemini.quota.usedPercent,null);assert.equal(gemini.available,'unknown');
+});
+test('optional provider env keys are allowlisted from config files while credentials are still dropped',()=>{
+  assert.deepEqual(parseGatewayEnvironment('[mcp_servers.agent.env]\nGEMINI_ENABLED="true"\nAGY_ENABLED="true"\nGEMINI_CLI="C:\\\\g\\\\gemini.cmd"\nAGY_CLI=\'C:\\a\\agy.exe\'\nGEMINI_MODEL="auto"\nAGY_MODEL="m"\nGEMINI_API_KEY="secret"\nGOOGLE_API_KEY="secret"'),{GEMINI_ENABLED:'true',AGY_ENABLED:'true',GEMINI_CLI:'C:\\g\\gemini.cmd',AGY_CLI:'C:\\a\\agy.exe',GEMINI_MODEL:'auto',AGY_MODEL:'m'});
+});
+test('loadMonitorEnvironment feeds optional provider settings from the standalone config to the CLI command environment',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'agent-monitor-optional-env-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const configFile=path.join(dir,'agent-monitor.config.json');
+  await fs.writeFile(configFile,JSON.stringify({gatewayRoot:dir,env:{GEMINI_ENABLED:'true',AGY_ENABLED:'true',GEMINI_CLI:'C:/g/gemini.cmd',AGY_MODEL:'agy-model',GOOGLE_API_KEY:'x'}}));
+  const {loadMonitorEnvironment}=await import('../backend/monitor.mjs');
+  const env={AGY_ENABLED:'false'};const result=await loadMonitorEnvironment({home:dir,env,configFile});
+  assert.equal(result.env,env);assert.equal(env.GEMINI_ENABLED,'true');assert.equal(env.GEMINI_CLI,'C:/g/gemini.cmd');assert.equal(env.AGY_MODEL,'agy-model');assert.equal(env.AGY_ENABLED,'false');assert.equal(env.GOOGLE_API_KEY,undefined);
+});
+test('job summaries accept optional provider results',()=>{
+  const job=sanitizeJob({job_id:'x',cwd:'C:\\dev\\sample',status:'completed',result:{results:[{provider:'gemini',model:'g',usage:{total_tokens:3}},{provider:'unknown',model:'z'}]}});
+  assert.deepEqual(job.providers.map(p=>p.provider),['gemini']);
+});
+test('loadMonitor imports gateway google.js only for opted-in providers and constructs GoogleProvider by name',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'agent-monitor-google-module-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const providers=path.join(dir,'dist','src','providers');await fs.mkdir(providers,{recursive:true});await fs.mkdir(path.join(dir,'state','jobs'),{recursive:true});
+  await fs.writeFile(path.join(providers,'google.js'),"export class GoogleProvider{constructor(name){this.name=name;}async status(){return {enabled:true,available:true,authenticated:true,subscriptionAuth:true,version:this.name+'-fixture',quota:{state:'unknown'}};}}\n");
+  const base={AGENT_GATEWAY_ROOT:dir,GROK_ENABLED:'false',CLAUDE_ENABLED:'false',CODEX_ENABLED:'false'};
+  const off=await loadMonitor({home:dir,env:{...base},configFile:path.join(dir,'none.json')});
+  assert.deepEqual((await off.status()).providers.map(p=>p.provider),['grok','claude','codex']);
+  const one=await loadMonitor({home:dir,env:{...base,AGY_ENABLED:'true'},configFile:path.join(dir,'none.json')});
+  assert.deepEqual((await one.status()).providers.slice(3).map(p=>[p.provider,p.version]),[['agy','agy-fixture']]);
+  const both=await loadMonitor({home:dir,env:{...base,GEMINI_ENABLED:'true',AGY_ENABLED:'true'},configFile:path.join(dir,'none.json')});
+  const result=(await both.status()).providers.slice(3);
+  assert.deepEqual(result.map(p=>[p.provider,p.version,p.quota.state,p.quota.usedPercent]),[['gemini','gemini-fixture','unknown',null],['agy','agy-fixture','unknown',null]]);
+});

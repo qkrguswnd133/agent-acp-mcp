@@ -8,6 +8,11 @@
       "env": {
         "AGENT_MCP_STATE_DIR": "/home/USERNAME/.local/state/agent-acp-mcp",
         "ALLOW_SELF_PROVIDER": "false",
+        "GEMINI_ENABLED": "false",
+        "AGY_ENABLED": "false",
+        "GEMINI_MODEL": "default",
+        "AGY_MODEL": "default",
+        "AGY_EFFORT": "default",
         "CLAUDE_MODEL": "auto",
         "CLAUDE_EFFORT": "auto",
         "CODEX_MODEL": "auto",

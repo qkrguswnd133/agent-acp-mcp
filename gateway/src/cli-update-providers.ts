@@ -8,9 +8,11 @@ import {findNodeRuntime, resolveNpmLaunch} from './npm-launch.js';
 import {resolveClaudeExecutable, claudeNpmPackage} from './claude-launch.js';
 import {resolveCodexExecutable, codexNpmPackage} from './providers/codex.js';
 import {grokNpmPackage} from './runtime.js';
+import {resolveGoogleExecutable,geminiNpmPackage,googleLaunch} from './google-launch.js';
+import {isGoogle} from './types.js';
 import type {ProviderName} from './types.js';
 
-const packages={claude:claudeNpmPackage,codex:codexNpmPackage,grok:grokNpmPackage};
+const packages={claude:claudeNpmPackage,codex:codexNpmPackage,grok:grokNpmPackage,gemini:geminiNpmPackage};
 const execute=promisify(execFile);
 const windows=process.platform==='win32';
 const binary=(name:string)=>windows?name+'.exe':name;
@@ -64,7 +66,7 @@ async function npmLaunch(prefix:string):Promise<LaunchCommand|undefined>{
    if(node)return {command:node,argsPrefix:[entry]};
  }
 }
-async function npmTarget(provider:ProviderName,selected:string,real:string,launch:LaunchCommand):Promise<Target|null>{
+async function npmTarget(provider:Exclude<ProviderName,'agy'>,selected:string,real:string,launch:LaunchCommand):Promise<Target|null>{
  const pkg=packages[provider],binName=path.basename(selected).replace(/\.(cmd|bat)$/i,'');
  if(!pkg.binNames.includes(binName))return null;
  const binDir=path.dirname(selected);
@@ -99,10 +101,11 @@ async function npmTarget(provider:ProviderName,selected:string,real:string,launc
  return {path:selected,real,launch,method:'npm',prefix,packageVersion:manifest.version,packageRoot:realRoot,npm:await npmLaunch(prefix),processPaths};
 }
 async function resolveTarget(provider:ProviderName):Promise<Target|null>{
- const selected=provider==='codex'?await resolveCodexExecutable():provider==='claude'?await resolveClaudeExecutable({explicit:process.env.CLAUDE_CLI}):(process.env.GROK_CLI||canonicalGrok);
+ const selected=isGoogle(provider)?await resolveGoogleExecutable(provider):provider==='codex'?await resolveCodexExecutable():provider==='claude'?await resolveClaudeExecutable({explicit:process.env.CLAUDE_CLI}):(process.env.GROK_CLI||canonicalGrok);
  if(!selected||!await present(selected))return null;
- const chosen=path.resolve(selected),real=await fs.realpath(chosen),launch=await resolveNpmLaunch(chosen,packages[provider]);
+ const chosen=path.resolve(selected),real=await fs.realpath(chosen),launch=isGoogle(provider)?await googleLaunch(provider,chosen):await resolveNpmLaunch(chosen,packages[provider]);
  const base={path:chosen,real,launch,processPaths:[chosen,real]};
+ if(provider==='agy')return {...base,method:'native'};
  if(windows&&[chosen,real].some(p=>p.toLowerCase().includes('\\windowsapps\\')))return {...base,method:'desktop'};
  const npm=await npmTarget(provider,chosen,real,launch);
  if(npm)return npm;
@@ -117,7 +120,7 @@ async function resolveTarget(provider:ProviderName):Promise<Target|null>{
  }else if(provider==='claude'){
    const canonical=path.join(home,'.local','bin',binary('claude'));
    if(same(chosen,canonical)&&(same(chosen,real)||contained(real,path.join(home,'.local','share','claude','versions'))))return {...base,method:'native'};
- }else if(same(chosen,canonicalGrok)&&(same(chosen,real)||contained(real,path.dirname(canonicalGrok)))){
+ }else if(provider==='grok'&&same(chosen,canonicalGrok)&&(same(chosen,real)||contained(real,path.dirname(canonicalGrok)))){
    return {...base,method:'native',processPaths:[...base.processPaths,path.dirname(canonicalGrok)]};
  }
  return {...base,method:'unknown'};
@@ -152,7 +155,7 @@ async function claudeChannel():Promise<string>{
  return await read(managed)??await read(settings)??'latest';
 }
 function fromOutput(provider:ProviderName,output:string){
- const prefix={codex:'codex-cli\\s+',claude:'(?:Claude Code\\s+)?',grok:'(?:grok(?:-build)?\\s+)?'}[provider];
+ const prefix={gemini:'(?:Gemini CLI\\s+)?',agy:'(?:agy\\s+)?',codex:'codex-cli\\s+',claude:'(?:Claude Code\\s+)?',grok:'(?:grok(?:-build)?\\s+)?'}[provider];
  const match=new RegExp('^'+prefix+'v?([0-9][0-9a-z.-]*)(?:\\s|$)','i').exec(output.trim());
  return version(match?.[1]);
 }
@@ -212,12 +215,25 @@ export function createCliProviderUpdates(deps:Dependencies=defaults){
      }
      if(target.method==='desktop'){
        row.currentVersion=fromOutput(provider,await deps.run(target.launch,['--version']).catch(()=>''));
-       return manual('Codex Desktop에서 앱을 업데이트하세요.');
+       return manual(provider==='codex'?'Codex Desktop에서 앱을 업데이트하세요.':'앱 설치 관리자에서 업데이트하세요.');
      }
      stage='설치 버전 조회';
      row.currentVersion=fromOutput(provider,await deps.run(target.launch,['--version']));
      if(!row.currentVersion)return manual('CLI 버전을 확인할 수 없습니다. 설치에 사용한 도구로 업데이트하세요.');
      stage='업데이트 채널 조회';
+     if(provider==='agy'){
+       // agy update has no pinned-version option. Never run it during discovery.
+       const os=process.platform==='win32'?'windows':process.platform==='linux'?'linux':null;
+       const arch=process.arch==='x64'?'amd64':process.arch==='arm64'?'arm64':null;
+       if(!os||!arch)return manual('터미널에서 agy update를 실행하세요.');
+       const manifest='https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/'+os+'_'+arch+'.json';
+       row.latestVersion=version(JSON.parse(await deps.metadata(manifest)).version);
+       if(!row.latestVersion)throw Error();
+       if(compare(row.latestVersion,row.currentVersion)>0)return manual('터미널에서 agy update를 실행한 후 다시 확인하세요.');
+       row.status='current';
+       return {row,target,update,args};
+     }
+     if(provider==='gemini'&&target.method!=='npm')return manual('Gemini CLI 설치 관리자에서 업데이트하세요.');
      let channel=provider==='claude'?await claudeChannel():'latest',grokCheck:ReturnType<typeof parseCheck>|undefined;
      if(provider==='grok'){
        // Older CLI parsers could ignore unknown update flags. Check the read-only help first.

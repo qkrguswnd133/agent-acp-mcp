@@ -18,13 +18,15 @@ import {defaultLegacyGradleRoots,listLegacyGradleHomes,cleanupLegacyGradleHome} 
 import {detectHost} from './host.js';
 import {AgentRouter} from './router.js';
 import {ModelSelectionError} from './model-settings.js';
+import {GoogleProvider} from './providers/google.js';
+import {visibleProviders} from './config.js';
 import {GrokProvider} from './providers/grok.js';
 import {ClaudeProvider} from './providers/claude.js';
 import {CodexProvider} from './providers/codex.js';
 import type {AgentKind,RunInput} from './types.js';
 
 assertLinuxStateMigrated(root,stateRoot);
-const router=new AgentRouter([new GrokProvider(),new ClaudeProvider(),new CodexProvider()].map(guardProviderCli));
+const router=new AgentRouter([new GrokProvider(),new ClaudeProvider(),new CodexProvider(),new GoogleProvider('gemini'),new GoogleProvider('agy')].map(guardProviderCli));
 const jobs=new JobManager(path.join(stateRoot,'jobs'),(kind,input,signal,hooks)=>{
   const host=(input as any).__host;if(!host)throw Error('HOST_UNKNOWN: job was created without MCP client identity');
   return router.run(kind as AgentKind,input,host,signal,hooks);
@@ -37,7 +39,7 @@ function tracked<T extends (...args:any[])=>Promise<any>>(handler:T):T {
  return (async(...args:Parameters<T>)=>{await maintenance.assertAvailable();inFlight++;try{return await handler(...args);}finally{inFlight--;}}) as T;
 }
 
-const provider=z.string().min(1).max(100).default('auto').describe('Use "auto" for a random non-empty subset of callable providers (host eligibility follows ALLOW_SELF_PROVIDER / allow_self_provider), or an explicit comma-separated list such as "grok,claude".');
+const provider=z.string().min(1).max(100).default('auto').describe('Use "auto" for a random non-empty subset of callable providers (host eligibility follows ALLOW_SELF_PROVIDER / allow_self_provider), or an explicit comma-separated list such as "grok,claude". Optional Google targets are "gemini" (Gemini CLI) and "agy" (Antigravity CLI).');
 const model=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,199}$/).describe('Concrete parent-selected provider model ID or advertised alias. auto is not a per-call selection; use agent_models to inspect catalog and configured policy.');
 const effort=z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).describe('Concrete parent-selected effort supported by the selected model. auto requires a parent decision; it never delegates selection to the CLI.');
 const selectionReason=z.string().trim().min(1).max(4000).describe('Why the parent selected the model/effort for this task. Required when filling any auto field.');
@@ -49,7 +51,7 @@ const base={
   model:model.optional().describe('Concrete model selection for exactly one explicit provider; fixed configuration cannot be overridden; use provider_options for auto/multiple providers.'),
   effort:effort.optional().describe('Concrete effort selection for exactly one explicit provider; fixed configuration cannot be overridden; use provider_options for auto/multiple providers.'),
   selection_reason:selectionReason.optional(),
-  provider_options:z.object({grok:providerSettings.optional(),claude:providerSettings.optional(),codex:providerSettings.optional()}).strict().optional().describe('Provider-specific concrete model/effort selections and reasons. Prevalidated for all eligible auto retry candidates. Does not change routing or force auto to select a provider. Cannot combine with top-level model/effort/selection_reason.'),
+  provider_options:z.object({grok:providerSettings.optional(),claude:providerSettings.optional(),codex:providerSettings.optional(),gemini:providerSettings.optional(),agy:providerSettings.optional()}).strict().optional().describe('Provider-specific concrete model/effort selections and reasons. Prevalidated for all eligible auto retry candidates. Does not change routing or force auto to select a provider. Cannot combine with top-level model/effort/selection_reason.'),
   allow_self_provider:z.boolean().optional().describe('Optional per-call override of the MCP server env ALLOW_SELF_PROVIDER (default false). Applies to auto and explicit routing. True includes the host in the eligible pool; auto selection is still random. False overrides a true environment default. Auth, quota, locks and nested-delegation protection still apply.'),
   context:z.string().max(100000).optional(),
   session_id:z.string().uuid().optional().describe('Grok-only continuation; use only with provider="grok". Keep cwd/tool unchanged; allowed_paths may be reordered or narrowed, never expanded. Supply the current narrowed scope again on later resumes.'),
@@ -61,7 +63,7 @@ const maintenanceInput={background:z.boolean().default(true).describe('Return op
 const dispatchMaintenance=(kind:string,input:any,run:(phase:(name:string,ms:number)=>void)=>Promise<unknown>)=>input.background!==false?operations.start(kind,input,run):run(()=>{});
 
 function createServer(){
- const server=new McpServer({name:'agent-acp-mcp',version:'2.10.1'});
+ const server=new McpServer({name:'agent-acp-mcp',version:'2.11.0'});
  server.registerTool('agent_operation_status',{
    description:'Read a background worktree maintenance operation and per-phase timings. Requests and polling cancellation never cancel the operation. Inspect status and result; verbose returns full details through an artifact.',
    inputSchema:z.object({operation_id:z.string().uuid(),verbose:z.boolean().default(false)}),annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
@@ -127,10 +129,10 @@ function createServer(){
  },async({job_id})=>{try{return reply(await jobs.cancel(job_id));}catch(e){return errorReply(e);}});
  server.registerTool('agent_models',{
    description:'Discover model/effort choices and configured policies through official local CLI protocols using subscription sessions, without a model prompt. Cached for five minutes; refresh forces discovery. Missing or partial catalogs explicitly leave support unverified. Auto fields require a concrete parent selection plus selection_reason; fixed fields reject conflicts. Provider routing auto is separate and is not accepted here.',
-   inputSchema:z.object({provider:z.string().default('grok,claude,codex').describe('Explicit comma-separated provider names.'),refresh:z.boolean().optional()}),annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
+   inputSchema:z.object({provider:z.string().default(visibleProviders().join(',')).describe('Explicit comma-separated provider names.'),refresh:z.boolean().optional()}),annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
  },tracked(async({provider,refresh})=>{try{return reply(await router.models(provider,refresh??false));}catch(e){return errorReply(e);}}));
  server.registerTool('agent_status',{
-   description:'Show detected MCP host plus Grok/Claude/Codex enabled, availability, authentication, subscription-auth, quota and callable state. Quota includes limitKind, actual resetsAt (null if unknown), and retryAfter for rechecking. Host is detected from MCP clientInfo; no static host setting is used.',
+   description:'Show detected MCP host plus Grok/Claude/Codex and enabled Gemini CLI/Antigravity CLI, availability, authentication, subscription-auth, quota and callable state. Quota includes limitKind, actual resetsAt (null if unknown), and retryAfter for rechecking. Host is detected from MCP clientInfo; no static host setting is used.',
    inputSchema:z.object({refresh:z.boolean().optional(),allow_self_provider:z.boolean().optional()}),annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
  },tracked(async({refresh,allow_self_provider},context)=>{try{const [status,worktreeWarnings]=await Promise.all([router.status(detectHost(server,context),refresh??false,allow_self_provider),jobs.worktreeWarnings()]);return reply({...status,worktreeWarnings});}catch(e){return errorReply(e);}}));
  server.registerTool('agent_cli_status',{
@@ -161,11 +163,11 @@ process.stdout.on('error',error=>{if((error as NodeJS.ErrnoException).code==='EP
 for(const s of ['SIGINT','SIGTERM'] as const)process.on(s,()=>{void closeBridge().finally(()=>process.exit(0));});
 
 setMcpSelfTest(async()=>{
- const s=createServer();const c=new Client({name:'agent-bridge-compatibility-selftest',version:'2.10.1'});const [ct,st]=InMemoryTransport.createLinkedPair();
+ const s=createServer();const c=new Client({name:'agent-bridge-compatibility-selftest',version:'2.11.0'});const [ct,st]=InMemoryTransport.createLinkedPair();
  try{await s.connect(st);await c.connect(ct);const result=await c.listTools();return ['agent_ask','agent_review','agent_investigate','agent_implement','agent_status','agent_cli_status','agent_cli_update','agent_job_status','agent_job_cancel'].every(name=>result.tools.some(t=>t.name===name));}
  finally{await c.close();await s.close();}
 });
 
-console.error(JSON.stringify({event:'agent_bridge_start',version:'2.10.1',providers:{grok:process.env.GROK_ENABLED??'default:true',claude:process.env.CLAUDE_ENABLED??'default:true',codex:process.env.CODEX_ENABLED??'default:true'}}));
+console.error(JSON.stringify({event:'agent_bridge_start',version:'2.11.0',providers:{grok:process.env.GROK_ENABLED??'default:true',claude:process.env.CLAUDE_ENABLED??'default:true',codex:process.env.CODEX_ENABLED??'default:true',gemini:process.env.GEMINI_ENABLED??'default:false',agy:process.env.AGY_ENABLED??'default:false'}}));
 await serveStdio(createServer);
 

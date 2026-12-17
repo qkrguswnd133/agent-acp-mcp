@@ -3,19 +3,25 @@ const validPercent=value=>typeof value==='number'&&Number.isFinite(value);
 const tone=(value,unavailable)=>unavailable||!validPercent(value)?'unknown':value>=90?'limited':value>=70?'warning':'ready';
 function render(state){const pin=document.querySelector('#pin');pin.setAttribute('aria-pressed',String(state.pinned!==false));pin.title=state.pinned!==false?'항상 위에 표시 켜짐 · 클릭하여 해제':'항상 위에 표시 꺼짐 · 클릭하여 고정';for(const button of buttons){
   const provider=state.snapshot?.providers?.find(p=>p.provider===button.dataset.agent),quota=provider?.quota??{};
+  const optional=button.dataset.optional==='true';
+  // Optional providers are opt-in: no snapshot entry or an explicitly disabled entry keeps them out of the bar.
+  button.hidden=optional&&provider?.enabled!==true;if(button.hidden)continue;
   const missing=quota.unavailableReason==='missing_percentage';
   const old=!!(state.error||quota.stale||state.snapshot?.generatedAt&&Date.now()-Date.parse(state.snapshot.generatedAt)>150000);
   const unavailable=old||!provider||provider.enabled===false||provider.available===false||provider.authenticated===false||quota.state==='unknown';
   const windows=(quota.windows??[]).filter(w=>['five_hour','seven_day'].includes(w.id)).sort((a,b)=>(a.id==='five_hour'?0:1)-(b.id==='five_hour'?0:1));
   const entries=button.dataset.agent==='claude'?['five_hour','seven_day','seven_day_fable'].map(id=>{const w=quota.windows?.find(w=>w.id===id);return {id,label:id==='five_hour'?'5시간':id==='seven_day'?'주간 전체':'주간 Fable',used:w?.usedPercent,expired:w?.resetsAt&&Date.parse(w.resetsAt)<=Date.now()};}):windows.length?windows.map(w=>({label:w.id==='five_hour'?'5시간':'주간',used:w.usedPercent})): [{label:button.dataset.agent==='grok'?'주간':null,used:quota.usedPercent}];
+  // Without a numeric percentage an optional provider shows a short honest state, never a made-up value.
+  const shortState=optional&&!entries.some(e=>validPercent(e.used))?(!provider?'—':provider.available===false?'미설치':provider.authenticated===false?'로그인':old?'—':quota.state==='exhausted'?'제한':'미제공'):null;
   const values=button.querySelector('.quota-values');values.replaceChildren();
   const descriptions=[];
   entries.forEach((entry,index)=>{
     if(index){const separator=document.createElement('span');separator.className='quota-separator';separator.textContent='/';values.append(separator);}
     const number=document.createElement('b');number.className='quota-number';number.dataset.window=entry.id??'';number.dataset.usage=tone(entry.used,unavailable||entry.expired);
-    number.textContent=validPercent(entry.used)?`${entry.used}%`:missing?'미제공':'—';
-    number.title=`${entry.label??'사용량'} · ${validPercent(entry.used)?`${entry.used}% 사용`:missing?'사용률 미제공':'사용률 확인 불가'}`;
-    values.append(number);descriptions.push(`${entry.label?entry.label+' ':''}${validPercent(entry.used)?`${entry.used}% 사용`:missing?'사용률 미제공':'사용률 확인 불가'}`);
+    number.textContent=validPercent(entry.used)?`${entry.used}%`:shortState??(missing?'미제공':'—');if(shortState)number.dataset.short=shortState;
+    const unknownText=shortState==='미설치'?'CLI 미설치':shortState==='로그인'?'로그인 필요':shortState==='제한'?'사용 제한':shortState==='미제공'?'사용률 미제공':missing?'사용률 미제공':'사용률 확인 불가';
+    number.title=`${entry.label??'사용량'} · ${validPercent(entry.used)?`${entry.used}% 사용`:unknownText}`;
+    values.append(number);descriptions.push(`${entry.label?entry.label+' ':''}${validPercent(entry.used)?`${entry.used}% 사용`:unknownText}`);
   });
   const highest=windows.length?Math.max(...windows.map(w=>w.usedPercent).filter(validPercent)):quota.usedPercent;
   button.dataset.state=old?'stale':!provider?'loading':provider.enabled===false?'disabled':provider.available===false||provider.authenticated===false?'error':quota.state==='exhausted'?'limited':tone(highest,unavailable);

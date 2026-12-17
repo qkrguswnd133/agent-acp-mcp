@@ -1,3 +1,4 @@
+import {providerNames} from './types.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {ProviderName, QuotaStatus} from './types.js';
@@ -44,7 +45,7 @@ export class QuotaCache {
       const source = isV2 ? (raw as {providers?: unknown}).providers : raw;
       const providers: CacheFile['providers'] = {};
       if (!source || typeof source !== 'object') return {schemaVersion: 2, providers};
-      for (const provider of ['grok', 'claude', 'codex'] as const) {
+      for (const provider of providerNames) {
         const candidate = (source as Record<string, unknown>)[provider]; if (!candidate || typeof candidate !== 'object') continue;
         const legacy = candidate as {quota?: unknown; blockedUntil?: unknown; retryAfter?: unknown; resetsAt?: unknown; limitKind?: unknown; updatedAt?: unknown; observedAt?: unknown};
         if (!legacy.quota || typeof legacy.quota !== 'object') continue;

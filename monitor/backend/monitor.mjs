@@ -4,7 +4,10 @@ import os from 'node:os';
 import {pathToFileURL} from 'node:url';
 
 export const PROVIDERS=['grok','claude','codex'];
-const ALLOWED_ENV=new Set(['GROK_ENABLED','CLAUDE_ENABLED','CODEX_ENABLED','GROK_CLI','CLAUDE_CLI','CODEX_CLI','CODEX_CLI_PATH','GROK_MODEL','CLAUDE_MODEL','CODEX_MODEL','GROK_EFFORT','CLAUDE_EFFORT','CODEX_EFFORT','GROK_SPEED','CLAUDE_SPEED','CODEX_SPEED','QUOTA_RETRY_MINUTES','AGENT_MCP_STATE_DIR','AGENT_MCP_WORKTREE_DIR','AGENT_MCP_AUTO_CLEAN_IGNORED_ARTIFACTS','CODEX_POWERSHELL_PATH']);
+/** Opt-in providers: never reported unless `<NAME>_ENABLED` is explicitly true. */
+export const OPTIONAL_PROVIDERS=['gemini','agy'];
+export const ALL_PROVIDERS=[...PROVIDERS,...OPTIONAL_PROVIDERS];
+const ALLOWED_ENV=new Set(['GROK_ENABLED','CLAUDE_ENABLED','CODEX_ENABLED','GROK_CLI','CLAUDE_CLI','CODEX_CLI','CODEX_CLI_PATH','GEMINI_ENABLED','AGY_ENABLED','GEMINI_CLI','AGY_CLI','GEMINI_MODEL','AGY_MODEL','AGY_EFFORT','GROK_MODEL','CLAUDE_MODEL','CODEX_MODEL','GROK_EFFORT','CLAUDE_EFFORT','CODEX_EFFORT','GROK_SPEED','CLAUDE_SPEED','CODEX_SPEED','QUOTA_RETRY_MINUTES','AGENT_MCP_STATE_DIR','AGENT_MCP_WORKTREE_DIR','AGENT_MCP_AUTO_CLEAN_IGNORED_ARTIFACTS','CODEX_POWERSHELL_PATH']);
 const text=value=>typeof value==='string'&&value.length<=512?value:null;
 const number=value=>typeof value==='number'&&Number.isFinite(value)?value:null;
 export function timestamp(value){
@@ -61,9 +64,9 @@ const jobStatus=value=>jobStatuses.has(value)?value:'unknown';
 export function sanitizeJob(job){
   if(!job||typeof job!=='object'||!text(job.job_id)||!text(job.cwd))return null;
   const results=Array.isArray(job.result?.results)?job.result.results:[];
-  const providers=results.filter(r=>PROVIDERS.includes(r?.provider)).map(r=>({provider:r.provider,model:observedSetting(r.model),effort:observedSetting(r.effort),...runSettings(r),sessionId:identifierText(r.sessionId),turnId:identifierText(r.turnId),executionSpeed:sanitizeExecutionSpeed(r),usage:sanitizeUsage(r.usage),status:r.error?'failed':'completed',errorKind:sourceText(r.errorKind)}));
+  const providers=results.filter(r=>ALL_PROVIDERS.includes(r?.provider)).map(r=>({provider:r.provider,model:observedSetting(r.model),effort:observedSetting(r.effort),...runSettings(r),sessionId:identifierText(r.sessionId),turnId:identifierText(r.turnId),executionSpeed:sanitizeExecutionSpeed(r),usage:sanitizeUsage(r.usage),status:r.error?'failed':'completed',errorKind:sourceText(r.errorKind)}));
   const active=job.activity;
-  if(PROVIDERS.includes(active?.provider)&&!providers.some(p=>p.provider===active.provider))providers.push({provider:active.provider,model:observedSetting(active.model),effort:observedSetting(active.effort),...runSettings(active),sessionId:identifierText(active.sessionId),turnId:identifierText(active.turnId),executionSpeed:sanitizeExecutionSpeed(active),usage:sanitizeUsage(active.usage),status:jobStatus(job.status),errorKind:null});
+  if(ALL_PROVIDERS.includes(active?.provider)&&!providers.some(p=>p.provider===active.provider))providers.push({provider:active.provider,model:observedSetting(active.model),effort:observedSetting(active.effort),...runSettings(active),sessionId:identifierText(active.sessionId),turnId:identifierText(active.turnId),executionSpeed:sanitizeExecutionSpeed(active),usage:sanitizeUsage(active.usage),status:jobStatus(job.status),errorKind:null});
   const candidate=text(job.worktree?.originalCwd);
   const originalCwd=candidate&&(path.win32.isAbsolute(candidate)||path.posix.isAbsolute(candidate))?candidate:null;
   const isolated=!!originalCwd&&originalCwd!==job.cwd;
@@ -93,7 +96,10 @@ export async function readRuntimeQuota(file,provider,now=Date.now()){
   if(kind&&(!retry||Date.parse(retry)<=now))return null;
   return normalizeQuota({...entry.quota,resetsAt:modern?entry.resetsAt:null,retryAfter:retry,limitKind:kind},entry.updatedAt);
 }
-function enabled(provider,env){return !['false','0','no','off','disabled'].includes(String(env[`${provider.toUpperCase()}_ENABLED`]??'true').toLowerCase());}
+function enabled(provider,env){
+  const value=String(env[`${provider.toUpperCase()}_ENABLED`]??(OPTIONAL_PROVIDERS.includes(provider)?'false':'true')).toLowerCase();
+  return OPTIONAL_PROVIDERS.includes(provider)?['true','1','yes','on','enabled'].includes(value):!['false','0','no','off','disabled'].includes(value);
+}
 const accountText=value=>typeof value==='string'&&value.length<=128&&value.trim()&&!/[\x00-\x1f\x7f]/.test(value)&&!/(?:sk-ant-|sk-[a-z0-9]{12}|gh[opusr]_|Bearer\s+)/i.test(value)?value.trim():null;
 /** Only current, explicitly authenticated CLI status can identify an account. */
 export function normalizeAccount(value,authenticated){
@@ -101,7 +107,7 @@ export function normalizeAccount(value,authenticated){
   const source=typeof value.source==='string'&&/^[a-z0-9_.-]{1,64}$/i.test(value.source)?value.source:null;
   return {status:'authenticated',email:accountText(value.email),username:accountText(value.username),displayName:accountText(value.displayName),organization:accountText(value.organization),source,observedAt:timestamp(value.observedAt)};
 }
-function emptyProvider(provider,env){return {provider,enabled:enabled(provider,env),available:'unknown',authenticated:'unknown',subscriptionAuth:'unknown',account:normalizeAccount(),version:null,versionSource:'unavailable',model:null,effort:null,modelSource:'unavailable',effortSource:'unavailable',modelPolicy:env[`${provider.toUpperCase()}_MODEL`]??'auto',effortPolicy:env[`${provider.toUpperCase()}_EFFORT`]??'auto',observedAt:null,quota:normalizeQuota(),reason:null};}
+function emptyProvider(provider,env){return {provider,enabled:enabled(provider,env),available:'unknown',authenticated:'unknown',subscriptionAuth:'unknown',account:normalizeAccount(),version:null,versionSource:'unavailable',model:null,effort:null,modelSource:'unavailable',effortSource:'unavailable',modelPolicy:env[`${provider.toUpperCase()}_MODEL`]??(OPTIONAL_PROVIDERS.includes(provider)?'default':'auto'),effortPolicy:env[`${provider.toUpperCase()}_EFFORT`]??(OPTIONAL_PROVIDERS.includes(provider)?'default':'auto'),observedAt:null,quota:normalizeQuota(),reason:null};}
 
 export function createMonitor({gatewayRoot,home=os.homedir(),env=process.env,adapters={},getWeeklyUsage,getGrokAccountStatus,now=Date.now}={}){
   const stateRoot=env.AGENT_MCP_STATE_DIR??path.join(home,'.agent-acp-mcp');
@@ -124,14 +130,15 @@ export function createMonitor({gatewayRoot,home=os.homedir(),env=process.env,ada
         const authenticated=accountStatus?.status==='unauthenticated'?false:accountStatus?.status==='authenticated'?true:fresh&&['acp_billing','acp_cache'].includes(weekly?.source)?true:'unknown';
         return {...base,available:exists,availabilitySource:'local_executable',authenticated,subscriptionAuth:authenticated,account:normalizeAccount(accountStatus,authenticated),version:text(health?.version),versionSource:health?.version?'last_known_health':'unavailable',model:observedSetting(health?.model),effort:observedSetting(health?.effort),modelSource:health?.model?'last_known_health':'unavailable',effortSource:health?.effort?'last_known_health':'unavailable',observedAt:timestamp(health?.checkedAt),quota,reason:exists?null:'CLI not found'};
       }
-      const raw=await adapters[provider]?.status(false);
+      if(!adapters[provider])return {...base,reason:OPTIONAL_PROVIDERS.includes(provider)?'Provider module unavailable':'Status lookup unavailable'};
+      const raw=await adapters[provider].status(false);
       if(!raw)throw Error('status unavailable');
       const authenticated=typeof raw.authenticated==='boolean'?raw.authenticated:'unknown';
       return {...base,enabled:raw.enabled===true,available:typeof raw.available==='boolean'?raw.available:'unknown',authenticated,subscriptionAuth:typeof raw.subscriptionAuth==='boolean'?raw.subscriptionAuth:'unknown',account:normalizeAccount(raw.account,authenticated),version:text(raw.version),versionSource:'cli_status',modelPolicy:text(raw.modelPolicy)??base.modelPolicy,effortPolicy:text(raw.effortPolicy)??base.effortPolicy,observedAt:new Date(now()).toISOString(),quota:normalizeQuota(raw.quota,new Date(now()).toISOString()),reason:raw.reason?'Provider status incomplete':null};
     }catch{return {...base,reason:'Status lookup unavailable'};}
   }
   return {status(){return inFlight??=(async()=>{
-    const [providers,jobs]=await Promise.all([Promise.all(PROVIDERS.map(statusOne)),readJobs(path.join(gatewayRoot,'state','jobs'))]);
+    const [providers,jobs]=await Promise.all([Promise.all([...PROVIDERS,...OPTIONAL_PROVIDERS.filter(name=>enabled(name,env))].map(statusOne)),readJobs(path.join(gatewayRoot,'state','jobs'))]);
     for(const p of providers){
       const latest=jobs.flatMap(job=>job.providers.map(r=>({...r,at:job.finishedAt??job.lastActivityAt}))).find(r=>r.provider===p.provider&&(r.model||r.effort));
       if(latest&&(!p.observedAt||Date.parse(latest.at)>Date.parse(p.observedAt)||p.modelSource==='unavailable')){
@@ -165,12 +172,15 @@ export async function loadMonitorEnvironment({home=process.env.USERPROFILE??os.h
 export async function loadMonitor(options={}){
   const {gatewayRoot,home,env}=await loadMonitorEnvironment(options);
   const module=relative=>import(pathToFileURL(path.join(gatewayRoot,'dist','src',relative)).href);
-  const imports=await Promise.allSettled([module('billing.js'),module('providers/claude.js'),module('providers/codex.js'),module('cli-update-lock.js')]);
+  const wantGoogle=OPTIONAL_PROVIDERS.some(name=>enabled(name,env));
+  // The optional Google module is imported only when a Gemini/Agy provider is opted in.
+  const imports=await Promise.allSettled([module('billing.js'),module('providers/claude.js'),module('providers/codex.js'),module('cli-update-lock.js'),wantGoogle?module('providers/google.js'):Promise.reject(Error('optional providers disabled'))]);
   const locks=imports[3].status==='fulfilled'?imports[3].value:null;
   const guard=adapter=>locks?locks.guardProviderCli(adapter):adapter;
   const adapters={};
   if(imports[1].status==='fulfilled')adapters.claude=guard(new imports[1].value.ClaudeProvider());
   if(imports[2].status==='fulfilled')adapters.codex=guard(new imports[2].value.CodexProvider());
+  if(imports[4].status==='fulfilled')for(const name of OPTIONAL_PROVIDERS)if(enabled(name,env))try{adapters[name]=guard(new imports[4].value.GoogleProvider(name));}catch{/* One bad optional provider must not hide the others. */}
   const billing=method=>imports[0].status==='fulfilled'?(...args)=>locks?locks.withProviderCliUse('grok',()=>imports[0].value[method](...args)):imports[0].value[method](...args):undefined;
   return createMonitor({gatewayRoot,home,env,adapters,getWeeklyUsage:billing('getWeeklyUsage'),getGrokAccountStatus:billing('getGrokAccountStatus')});
 }

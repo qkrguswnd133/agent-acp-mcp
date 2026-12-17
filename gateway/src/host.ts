@@ -28,6 +28,8 @@ export function normalizeHost(name?:string,title?:string):HostProvider {
   if(/codex|openai.*codex|codex.*openai/.test(value))return 'codex';
   if(/claude|anthropic/.test(value))return 'claude';
   if(/grok|x\.ai|xai/.test(value))return 'grok';
+  if(/\bantigravity\b|\bagy\b/.test(value))return 'agy';
+  if(/\bgemini\b/.test(value))return 'gemini';
   return 'unknown';
 }
 

@@ -50,6 +50,8 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'gateway') -Destination $Gateway
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'monitor') -Destination $MonitorDirectory -Recurse
 $providerEnv = [ordered]@{
     GROK_ENABLED='true'; CLAUDE_ENABLED='true'; CODEX_ENABLED='true'
+    GEMINI_ENABLED='false'; AGY_ENABLED='false'
+    GEMINI_MODEL='default'; AGY_MODEL='default'; AGY_EFFORT='default'
     GROK_MODEL='auto'; GROK_EFFORT='auto'
     CLAUDE_MODEL='auto'; CLAUDE_EFFORT='auto'
     CODEX_MODEL='auto'; CODEX_EFFORT='auto'

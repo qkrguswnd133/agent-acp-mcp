@@ -8,7 +8,8 @@ import {modelPolicy,effortPolicy} from './config.js';
 import {speedPolicy} from './execution-speed.js';
 import type {AgentKind,ProviderAdapter,ProviderName,ProviderRunResult,ProviderStatus,RunHooks,RunInput,SkippedProvider} from './types.js';
 
-const names:ProviderName[]=['grok','claude','codex'];
+import {providerNames as names} from './types.js';
+import {visibleProviders} from './config.js';
 
 export type ProviderSelection={mode:'auto'|'explicit';requested:ProviderName[]};
 export function parseProviderSpec(value:string|undefined):ProviderSelection{
@@ -58,22 +59,22 @@ export class AgentRouter{
     }
   }
   async statuses(force=false){
-    const entries=await Promise.all(names.map(async name=>[name,await this.readStatus(name,force)] as const));
+    const entries=await Promise.all(visibleProviders().map(async name=>[name,await this.readStatus(name,force)] as const));
     return Object.fromEntries(entries.map(([name,status])=>[name,{...status,speedPolicy:speedPolicy(name).value}])) as Record<ProviderName,ProviderStatus>;
   }
   async status(host:HostDetection,force=false,override?:boolean){
     const allowSelf=allowSelfProvider(override);
     const statuses=await this.statuses(force);const providers:any={};
-    const catalogs=Object.fromEntries(await Promise.all(names.map(async name=>[name,statuses[name].enabled?await this.catalog(name,force):unavailableCatalog(name,'Provider disabled.')])));
-    for(const name of names){const status=statuses[name];const reason=blockedReason(status,host,name,allowSelf);providers[name]={...status,modelCatalog:catalogs[name],quota:{...status.quota,resetsAt:status.quota.resetsAt??null,retryAfter:status.quota.retryAfter??null,limitKind:status.quota.limitKind??(status.quota.state==='exhausted'?'quota_exhausted':null)},callable:!reason,blocked_reason:reason??null,selfProvider:name===host.host};}
-    return {server:'agent-acp-mcp',version:'2.10.1',host,allow_self_provider:allowSelf,self_provider_policy_source:typeof override==='boolean'?'call':'environment_default',auto_excludes_self:!allowSelf,providers};
+    const catalogs=Object.fromEntries(await Promise.all(visibleProviders().map(async name=>[name,statuses[name].enabled?await this.catalog(name,force):unavailableCatalog(name,'Provider disabled.')])));
+    for(const name of visibleProviders()){const status=statuses[name];const reason=blockedReason(status,host,name,allowSelf);providers[name]={...status,modelCatalog:catalogs[name],quota:{...status.quota,resetsAt:status.quota.resetsAt??null,retryAfter:status.quota.retryAfter??null,limitKind:status.quota.limitKind??(status.quota.state==='exhausted'?'quota_exhausted':null)},callable:!reason,blocked_reason:reason??null,selfProvider:name===host.host};}
+    return {server:'agent-acp-mcp',version:'2.11.0',host,allow_self_provider:allowSelf,self_provider_policy_source:typeof override==='boolean'?'call':'environment_default',auto_excludes_self:!allowSelf,providers};
   }
   async plan(spec:string|undefined,host:HostDetection,forceStatus=false,override?:boolean){
     if(isDelegatedProcess())throw Error('NESTED_DELEGATION_BLOCKED: delegated provider sessions cannot invoke this gateway');
-    if(host.host==='unknown')throw Error(`HOST_UNKNOWN: MCP client could not be mapped to codex/claude/grok (client=${host.clientName}). Self-provider exclusion cannot be guaranteed.`);
+    if(host.host==='unknown')throw Error(`HOST_UNKNOWN: MCP client could not be mapped to codex/claude/grok/gemini/agy (client=${host.clientName}). Self-provider exclusion cannot be guaranteed.`);
     const selection=parseProviderSpec(spec);const skipped:SkippedProvider[]=[];
     const allowSelf=allowSelfProvider(override);
-    const requested=selection.mode==='auto'?names:selection.requested;
+    const requested=selection.mode==='auto'?visibleProviders():selection.requested;
     const statuses={} as Record<ProviderName,ProviderStatus>;
     await Promise.all(requested.map(async name=>{
       if(name===host.host&&!allowSelf)return;
@@ -85,7 +86,7 @@ export class AgentRouter{
     const selected=selection.mode==='auto'?randomNonEmptySubset(eligible,this.options.rng):eligible;
     return {selection,statuses,eligible,selected,skipped,allowSelf};
   }
-  async models(spec='grok,claude,codex',force=false){
+  async models(spec=visibleProviders().join(','),force=false){
     const parsed=parseProviderSpec(spec);if(parsed.mode!=='explicit')throw Error('agent_models requires explicit provider names; routing auto is not supported');
     const providers=Object.fromEntries(await Promise.all(parsed.requested.map(async name=>[name,{modelPolicy:modelPolicy(name),effortPolicy:effortPolicy(name),speedPolicy:speedPolicy(name).value,catalog:await this.catalog(name,force)}])));
     return {providers,selectionPolicy:'auto requires a concrete parent value and selection_reason per call; fixed configuration rejects conflicting values',discoveryOnly:true};

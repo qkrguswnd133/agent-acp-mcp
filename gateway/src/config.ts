@@ -1,4 +1,4 @@
-import type {ProviderName} from './types.js';
+import {providerNames,isGoogle,type ProviderName} from './types.js';
 
 const truthy = new Set(['1','true','yes','on','enabled']);
 const falsy = new Set(['0','false','no','off','disabled']);
@@ -13,9 +13,14 @@ export function envBool(name:string, fallback:boolean):boolean {
 }
 
 export function providerEnabled(name:ProviderName):boolean {
+  if(isGoogle(name))return envBool(name.toUpperCase()+'_ENABLED',false);
   if(name==='grok')return envBool('GROK_ENABLED',true);
   if(name==='claude')return envBool('CLAUDE_ENABLED',true);
   return envBool('CODEX_ENABLED',true);
+}
+// Keep legacy discovery and routing unchanged until Google providers are opted in.
+export function visibleProviders():ProviderName[]{
+  return providerNames.filter(name=>!isGoogle(name)||providerEnabled(name));
 }
 /** Per-call booleans override the persistent setting; unset/invalid defaults to false. */
 export function allowSelfProvider(override?:boolean):boolean {
@@ -23,10 +28,12 @@ export function allowSelfProvider(override?:boolean):boolean {
 }
 
 export function modelPolicy(name:ProviderName):string {
+  if(isGoogle(name)&&!process.env[name.toUpperCase()+'_MODEL']?.trim())return 'default';
   return (process.env[`${name.toUpperCase()}_MODEL`]??'auto').trim()||'auto';
 }
 
 export function effortPolicy(name:ProviderName):string {
+  if(isGoogle(name)&&!process.env[name.toUpperCase()+'_EFFORT']?.trim())return 'default';
   return (process.env[`${name.toUpperCase()}_EFFORT`]??'auto').trim()||'auto';
 }
 

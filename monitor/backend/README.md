@@ -12,7 +12,7 @@ Replies are `{"id":1,"result":{...}}` or `{"id":1,"error":"status_unavailable"}`
 
 - `AGENT_GATEWAY_ROOT` overrides `%USERPROFILE%/.codex/tools/agent-acp-mcp`.
 - Read allowlisted scalar values from `%CODEX_HOME%/config.toml` (default `%USERPROFILE%/.codex/config.toml`), exact `[mcp_servers.agent.env]` table. Existing process environment wins.
-- Allowed: provider `ENABLED`, `CLI`, `MODEL`, `EFFORT`, `SPEED`, `CODEX_CLI_PATH`, `QUOTA_RETRY_MINUTES`, `AGENT_MCP_STATE_DIR`, `AGENT_MCP_WORKTREE_DIR`, `AGENT_MCP_AUTO_CLEAN_IGNORED_ARTIFACTS`, `CODEX_POWERSHELL_PATH`.
+- Allowed: provider `ENABLED`, `CLI`, `MODEL`, `EFFORT`, `SPEED` (optional `GEMINI_*`/`AGY_*` accept only `ENABLED`, `CLI`, `MODEL`), `CODEX_CLI_PATH`, `QUOTA_RETRY_MINUTES`, `AGENT_MCP_STATE_DIR`, `AGENT_MCP_WORKTREE_DIR`, `AGENT_MCP_AUTO_CLEAN_IGNORED_ARTIFACTS`, `CODEX_POWERSHELL_PATH`.
 - No API keys, tokens or MCP host overrides are copied or returned.
 - Use an ordinary system Node executable. Compiled gateway modules and its dependencies must be present.
 
@@ -20,7 +20,7 @@ Replies are `{"id":1,"result":{...}}` or `{"id":1,"error":"status_unavailable"}`
 
 `generatedAt`: ISO timestamp when collection finished.
 
-`providers`: array in `grok`, `claude`, `codex` order:
+`providers`: array in `grok`, `claude`, `codex` order, followed by `gemini` and/or `agy` only when `GEMINI_ENABLED=true` / `AGY_ENABLED=true` (opt-in; never reported otherwise). Optional providers use `GoogleProvider(name)` from gateway `dist/src/providers/google.js` through the same `.status(false)` interface; a missing module yields `reason: "Provider module unavailable"`. Their quota stays `unknown` with null percentages unless the CLI reports a real value; the UI shows a short state (`미제공`, `로그인`, `미설치`) instead of a number:
 
 - `provider`, `enabled`; `available`, `authenticated`, `subscriptionAuth` are booleans or `"unknown"`.
 - `version`, `versionSource`; Grok version is explicitly `last_known_health`, never a new health check.

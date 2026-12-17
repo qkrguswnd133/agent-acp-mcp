@@ -2,7 +2,7 @@
 const doc=document;
 const $=id=>doc.getElementById(id);
 const api=()=>window.monitor;
-const providerNames={grok:'Grok',claude:'Claude',codex:'Codex'};
+const providerNames={grok:'Grok',claude:'Claude',codex:'Codex',gemini:'Gemini',agy:'Antigravity'};
 const statusLabels={available:'업데이트 가능',current:'최신 버전',manual:'수동 업데이트 필요',missing:'설치되지 않음',error:'확인 실패',checking:'확인 중',updating:'업데이트 중',verifying:'검증 중',updated:'업데이트 완료',blocked:'보류됨',unknown:'확인 필요'};
 const activeStatuses=['checking','updating','verifying'];
 const cli={state:null,pending:false,error:'',seq:0,external:false,expanded:new Set(),controls:new Map(),rows:new Map(),focusRequest:null,prefer:null,unsubscribers:[],ready:false};
@@ -54,6 +54,8 @@ function renderRow(target,row,index,disabled){
   toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-controls',detailId);actions.append(toggle);
   if(offered(row))actions.append(control(row.retryable?'다시 시도':'업데이트',`${target.name} ${name} 업데이트`,`${rowKey}|update`,disabled||!target.running,()=>void invoke('cliRun',target.id,row.provider)));
   main.append(actions);item.append(main);
+  // Manual installs (for example Antigravity) must show the Gateway's instructions without expanding details.
+  if(row.status==='manual'&&row.message){const note=el('p','cli-note cli-manual',row.message);note.dataset.manual='true';item.append(note);}
   const detail=el('dl','cli-detail');detail.id=detailId;detail.hidden=!expanded;
   detailLine(detail,'경로',row.path||'확인 불가','cli-path');detailLine(detail,'업데이트 방식',row.method||'확인 불가');
   if(row.lastResult?.status&&statusLabels[row.lastResult.status]){

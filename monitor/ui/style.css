@@ -48,3 +48,5 @@
 .cli-version-actions{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;justify-content:flex-end;min-width:0}.cli-version-actions b{max-width:165px}
 
 #credit-row[hidden]{display:none}
+
+.agent[hidden]{display:none}.agent .quota-number[data-short]{font-size:10px}.agent[data-optional=true]{flex:0 1 auto;min-width:0}

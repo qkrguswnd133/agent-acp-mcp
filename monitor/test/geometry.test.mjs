@@ -13,3 +13,8 @@ test('execution detail grows for quota windows, stays centered and fits short di
   }
   assert.equal(geometry.detailHeight({provider:'claude',quota:{windows:[{id:'seven_day_fable'}]}}),geometry.detailHeight({provider:'claude'}));
 });
+
+test('bar width grows only for opted-in providers and stays bounded',async()=>{
+  const {barWidth}=await import('../geometry.cjs');
+  assert.equal(barWidth(),460);assert.equal(barWidth(76,0),536);assert.ok(barWidth(0,1)>460);assert.ok(barWidth(0,2)>barWidth(0,1));assert.equal(barWidth(0,9),barWidth(0,2));assert.equal(barWidth(0,-3),460);
+});

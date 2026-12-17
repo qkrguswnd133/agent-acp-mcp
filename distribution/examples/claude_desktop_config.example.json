@@ -7,6 +7,11 @@
       ],
       "env": {
         "ALLOW_SELF_PROVIDER": "false",
+        "GEMINI_ENABLED": "false",
+        "AGY_ENABLED": "false",
+        "GEMINI_MODEL": "default",
+        "AGY_MODEL": "default",
+        "AGY_EFFORT": "default",
         "GROK_ENABLED": "true",
         "CLAUDE_ENABLED": "true",
         "CODEX_ENABLED": "true",

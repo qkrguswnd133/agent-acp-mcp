@@ -5,7 +5,10 @@ const {spawn}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
 const {createTransport,discover}=require('./cli-transport.cjs');
 const {writeState}=require('./cli-batch.cjs');
-const providers=['grok','claude','codex'];
+const defaultProviders=['grok','claude','codex'];
+// Optional providers appear only when the Gateway lists them (opt-in via *_ENABLED).
+const optionalProviders=['gemini','agy'];
+const providers=[...defaultProviders,...optionalProviders];
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 function cliOffered(row){
   return row.status==='available'||(row.status==='blocked'&&row.retryable===true);
@@ -85,7 +88,8 @@ function createCliUpdates({stateDir,monitorDirectory,listTargets=discover,comman
           t.rows=result.rows.filter(r=>providers.includes(r.provider));
           t.running=true;
         } catch(error) {
-          t.rows=providers.map(provider=>({provider,status:'error',message:error.message}));
+          const optional=t.rows.map(r=>r.provider).filter(p=>optionalProviders.includes(p));
+          t.rows=[...defaultProviders,...optional].map(provider=>({provider,status:'error',message:error.message}));
         }
       }));
       applyJournal();
@@ -125,5 +129,5 @@ function createCliUpdates({stateDir,monitorDirectory,listTargets=discover,comman
   poll();
   return {refresh,run,snapshot,isBusy:()=>starting||!!operation?.busy,close(){closed=true;clearInterval(timer);}};
 }
-module.exports={createCliUpdates,cliOffered};
+module.exports={createCliUpdates,cliOffered,providers,optionalProviders};
 

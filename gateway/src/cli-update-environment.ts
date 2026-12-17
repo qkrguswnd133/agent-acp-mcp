@@ -5,15 +5,15 @@ import {processIdentityAsync,matchesWindowsCimCreation} from './process-identity
 import {readProcessInventory,type ProcessInventory} from './process-inventory.js';
 import {home} from './process.js';
 import {resolveClaudeExecutable} from './claude-launch.js';
-import type {ProviderName} from './types.js';
+import {providerNames,isGoogle,type ProviderName} from './types.js';
+import {resolveGoogleExecutable} from './google-launch.js';
 
-// The registry intentionally captures only executable selection, never arbitrary MCP env.
-const pathKeys = ['PATH','GROK_CLI','CLAUDE_CLI','CODEX_CLI','CODEX_CLI_PATH'] as const;
+// The registry intentionally captures only executable selection and opt-in flags, never arbitrary MCP env.
+const pathKeys = ['PATH','GROK_CLI','CLAUDE_CLI','CODEX_CLI','CODEX_CLI_PATH','GEMINI_CLI','AGY_CLI','GEMINI_ENABLED','AGY_ENABLED'] as const;
 type Paths = Partial<Record<typeof pathKeys[number], string>>;
 export function cliHostPaths(env: NodeJS.ProcessEnv): Paths {
   return Object.fromEntries(pathKeys.flatMap(key => typeof env[key]==='string' ? [[key,env[key]]] : []));
 }
-const providers: ProviderName[] = ['grok','claude','codex'];
 const equivalent = (value:string) => process.platform==='win32'?path.win32.normalize(value).toLowerCase():value;
 
 async function optionalFile(file:string):Promise<string|undefined> {
@@ -30,7 +30,7 @@ export async function savedCliConfiguration(env=process.env,platform=process.pla
         registered||=inside||/^\s*\[mcp_servers\.(?:agent|"agent")\]\s*(?:#.*)?$/.test(line);continue;
       }
       if(!inside)continue;
-      const key=line.match(/^\s*(GROK_CLI|CLAUDE_CLI|CODEX_CLI|CODEX_CLI_PATH|PATH)\s*=\s*(.*)$/);
+      const key=line.match(/^\s*(GROK_CLI|CLAUDE_CLI|CODEX_CLI|CODEX_CLI_PATH|GEMINI_CLI|AGY_CLI|GEMINI_ENABLED|AGY_ENABLED|PATH)\s*=\s*(.*)$/);
       if(key){
         const quoted=key[2].match(/^("(?:[^"\\]|\\.)*"|'[^']*')\s*(?:#.*)?$/);
         if(!quoted)throw Error('Unsupported MCP path setting. Reconnect the Gateway to read its active configuration.');
@@ -64,11 +64,14 @@ type HostRecord = {pid:number;startIdentity?:string;cliPaths?:Paths};
 type ResolveHost = (provider:ProviderName, env:Paths)=>Promise<string|undefined>;
 
 async function resolveHost(provider:ProviderName, env:Paths):Promise<string|undefined> {
+  if(isGoogle(provider))return resolveGoogleExecutable(provider,env);
   if(provider==='grok')return env.GROK_CLI||path.join(home,'.grok','bin',process.platform==='win32'?'grok.exe':'grok');
   if(provider==='claude')return resolveClaudeExecutable({explicit:env.CLAUDE_CLI,executablePath:env.PATH});
   const {resolveCodexExecutable}=await import('./providers/codex.js');
   return resolveCodexExecutable(env);
 }
+
+const googleEnabled=(env:Paths,name:'gemini'|'agy')=>/^(true|1|yes|on|enabled)$/i.test(env[name==='agy'?'AGY_ENABLED':'GEMINI_ENABLED']?.trim()??'');
 
 // Compare creation identities before trusting registry paths. Protected Windows
 // services often reuse Gateway PIDs and cannot be probed with process.kill(pid,0).
@@ -109,10 +112,12 @@ export async function liveCliHosts(records:HostRecord[],platform=process.platfor
 // or executing the CLI. Only a single shared target permits unattended updates.
 export async function hostConflicts(hosts:Paths[],resolve:ResolveHost=resolveHost){
   const conflicts=new Map<ProviderName,string>();
-  for(const provider of providers){
+  for(const provider of providerNames){
+    const relevant=isGoogle(provider)?hosts.filter(h=>googleEnabled(h,provider)):hosts;
+    if(!relevant.length)continue;
     const key=(provider.toUpperCase()+'_CLI') as keyof Paths;
     const contexts=new Map<string,Paths>();
-    for(const env of hosts){
+    for(const env of relevant){
       const explicit=env[key]??(provider==='codex'?env.CODEX_CLI_PATH:undefined);
       if(explicit!==undefined&&(typeof explicit!=='string'||!path.isAbsolute(explicit))){
         conflicts.set(provider,'CLI 실행 경로 설정에 절대 경로를 지정하세요.');
@@ -163,8 +168,25 @@ export async function loadCliEnvironment(installRoot:string,stateRoot:string) {
   const conflicts=await hostConflicts(hosts);
   // This runs only in the short-lived CLI management process.
   if(hosts.length){
+    // Optional CLIs may be enabled on only one host. Resolve against its
+    // search path before applying the first host's environment.
+    const selected={...hosts[0]};
+    for(const name of ['gemini','agy'] as const){
+      const host=hosts.find(h=>googleEnabled(h,name));
+      if(!host)continue;
+      selected[name==='agy'?'AGY_ENABLED':'GEMINI_ENABLED']='true';
+      const key=name==='agy'?'AGY_CLI':'GEMINI_CLI';
+      selected[key]=host[key];
+      if(host.PATH!==selected.PATH&&!conflicts.has(name)){
+        try{
+          const executable=await resolveGoogleExecutable(name,host);
+          if(executable)selected[key]=executable;
+          else conflicts.set(name,'활성화된 Gateway 호스트에서 CLI를 찾을 수 없습니다.');
+        }catch{conflicts.set(name,'CLI 실행 경로를 확인할 수 없습니다.');}
+      }
+    }
     for(const key of pathKeys){
-      const value=hosts[0][key];
+      const value=selected[key];
       if(typeof value==='string')process.env[key]=value;
       else delete process.env[key];
     }

@@ -1,6 +1,7 @@
 const {app,BrowserWindow,ipcMain,screen,Tray,Menu,nativeImage,nativeTheme,dialog}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{spawn,execFile}=require('node:child_process'),readline=require('node:readline');
-const {barBounds,detailBounds,detailHeight,contains}=require('./geometry.cjs');
+const {barBounds,detailBounds,detailHeight,contains,barWidth:computeBarWidth}=require('./geometry.cjs');
+const DEFAULT_PROVIDERS=['grok','claude','codex'],OPTIONAL_PROVIDERS=['gemini','agy'],KNOWN_PROVIDERS=[...DEFAULT_PROVIDERS,...OPTIONAL_PROVIDERS];
 const {createUpdater,resolveGatewayRoot}=require('./update/service.cjs');
 const {updateAction}=require('./update/action.cjs');
 const {createUpdateFlow}=require('./ui/update-flow.js');
@@ -32,7 +33,9 @@ let bar,panel,updates,tray,backend,pending=new Map(),sequence=0,selected='grok',
 const monitorDirectory=path.dirname(process.execPath);
 const gatewayRoot=resolveGatewayRoot(monitorDirectory);
 const updater=createUpdater({stateDir,monitorDirectory,gatewayDirectory:fs.existsSync(gatewayRoot)?gatewayRoot:undefined,appVersion});
-let barProgressOpen=false,completionTimer,collapseTimer,barProgressHeight=52,barWidth=460,updateRun,unifiedUpdates;
+let state={snapshot:null,refreshing:false,error:null,lastAttempt:null};
+let barProgressOpen=false,completionTimer,collapseTimer,barProgressHeight=52,barExtra=0,barWidth=460,updateRun,unifiedUpdates;
+const optionalEnabledCount=()=>(state.snapshot?.providers??[]).filter(p=>OPTIONAL_PROVIDERS.includes(p.provider)&&p.enabled===true).length;
 const wslUpdates=createWslUpdates({stateDir,platform:smoke||verifyLive?'disabled':process.platform,blocked:()=>cliUpdates.isBusy()||!!updateRun||unifiedUpdates?.isBusy()||installing||!!updater.getState().pending});
 const cliUpdates=createCliUpdates({
   stateDir,monitorDirectory,
@@ -49,7 +52,7 @@ const updateUiState=value=>{const unified=unifiedUpdates?.getState(),wsl=wslUpda
  const cli=cliUpdates.snapshot(), offered=cli.targets.filter(t=>t.running).flatMap(t=>t.rows.filter(cliOffered).map(r=>t.name+' · '+r.provider));
  return {...merged,cliInstalling:cliUpdates.isBusy(),cliOffers:offered,cliActionBusy:cli.busy||action.active||!!updateRun,updateAction:{...action,active:action.active||!!updateRun,canStart:action.canStart&&!updateRun},barProgressOpen};};
 function publishUpdate(value){
-  const display=updateUiState(value);barWidth=460+(display.updateAction.available?24:0)+(display.cliOffers.length?52:0);
+  const display=updateUiState(value);barExtra=(display.updateAction.available?24:0)+(display.cliOffers.length?52:0);barWidth=computeBarWidth(barExtra,optionalEnabledCount());
   if(display.unified?.active||['downloading','preparing','installing'].includes(display.phase)){clearTimeout(completionTimer);barProgressOpen=true;}
   if(barProgressOpen){clearTimeout(collapseTimer);collapseTimer=undefined;barProgressHeight=96;if(bar&&!bar.isDestroyed())reposition();}
   else if(barProgressHeight!==52&&!collapseTimer){collapseTimer=setTimeout(()=>{collapseTimer=undefined;barProgressHeight=52;if(bar&&!bar.isDestroyed())reposition();},180);}
@@ -77,7 +80,6 @@ async function installUpdate(){
   if(!result.started){installing=false;void refresh();if(!refreshTimer)refreshTimer=setInterval(()=>void refresh(),60000);}
   return result;
 }
-let state={snapshot:null,refreshing:false,error:null,lastAttempt:null};
 let stoppedBackend;
 function stopBackend(){
   const child=backend;backend=undefined;
@@ -94,7 +96,7 @@ function applyPin(){for(const win of [bar,panel])if(win&&!win.isDestroyed())win.
 function togglePin(){pinned=!pinned;applyPin();savePosition();broadcast();}
 function loadPosition(){try{const s=JSON.parse(fs.readFileSync(settingsFile,'utf8'));return Number.isFinite(s.x)&&Number.isFinite(s.y)?s:undefined;}catch{return undefined;}}
 function savePosition(){if(!bar||bar.isDestroyed())return;const {x,y}=bar.getBounds();try{fs.writeFileSync(settingsFile,JSON.stringify({x,y,pinned}));}catch{}}
-function broadcast(){if(panel?.isVisible()&&bar&&!bar.isDestroyed())panel.setBounds(popupBounds(bar.getBounds()));for(const win of [bar,panel])if(win&&!win.isDestroyed())win.webContents.send('state',{...state,pinned});}
+function broadcast(){const width=computeBarWidth(barExtra,optionalEnabledCount());if(width!==barWidth){barWidth=width;if(bar&&!bar.isDestroyed())reposition();}if(panel?.isVisible()&&bar&&!bar.isDestroyed())panel.setBounds(popupBounds(bar.getBounds()));for(const win of [bar,panel])if(win&&!win.isDestroyed())win.webContents.send('state',{...state,pinned});}
 function areaFor(bounds){return screen.getDisplayMatching(bounds).workArea;}
 function popupBounds(bounds){const provider=state.snapshot?.providers?.find(p=>p.provider===selected)??{provider:selected};return detailBounds(bounds,areaFor(bounds),bounds.width/2,detailHeight(provider));}
 function reposition(){if(!bar||bar.isDestroyed())return;const bounds=bar.getBounds();const clamped=barBounds(bounds,areaFor(bounds),barWidth,barProgressHeight);if(bounds.x!==clamped.x||bounds.y!==clamped.y||bounds.height!==clamped.height||bounds.width!==clamped.width)bar.setBounds(clamped);if(panel?.isVisible())panel.setBounds(popupBounds(clamped));savePosition();}
@@ -104,7 +106,7 @@ function hoverStep(point,now=Date.now()){
   if(contains(bar.getBounds(),point)||contains(panel.getBounds(),point)){hideAt=0;return;}
   if(!hideAt)hideAt=now+320;if(now>=hideAt)closePanel();
 }
-function openPanel(provider){if(!['grok','claude','codex'].includes(provider))return;selected=provider;const bounds=bar.getBounds();hideAt=0;panel.setBounds(popupBounds(bounds));panel.webContents.send('provider',selected);bar.webContents.send('provider',selected);panel.showInactive();}
+function openPanel(provider){if(!KNOWN_PROVIDERS.includes(provider))return;selected=provider;const bounds=bar.getBounds();hideAt=0;panel.setBounds(popupBounds(bounds));panel.webContents.send('provider',selected);bar.webContents.send('provider',selected);panel.showInactive();}
 function show(){if(!bar||bar.isDestroyed())return;bar.showInactive();reposition();}
 function updateWindowBackground(){if(updates&&!updates.isDestroyed())updates.setBackgroundColor(nativeTheme.shouldUseDarkColors?'#1c1c1e':'#f5f5f7');}
 nativeTheme.on('updated',updateWindowBackground);
@@ -169,7 +171,7 @@ ipcMain.handle('cli-run',(event,id,provider)=>{
   return cliUpdates.run();
 });
 ipcMain.on('open-cli-updates',(event,provider)=>{
-  if(event.sender!==panel?.webContents||!['claude','codex','grok'].includes(provider))return;
+  if(event.sender!==panel?.webContents||!KNOWN_PROVIDERS.includes(provider))return;
   openUpdates();
   const view=updates.webContents;
   const focus=()=>{if(!view.isDestroyed())view.send('cli-focus',provider);};
@@ -214,6 +216,7 @@ if(!smoke&&!verifyLive&&!app.requestSingleInstanceLock())app.quit();else{
   }).catch(error=>{console.error(error);app.exit(1);});
 }
 app.on('before-quit',event=>{if(quitting)return;event.preventDefault();quitting=true;clearInterval(refreshTimer);clearInterval(updateTimer);clearInterval(releaseTimer);clearInterval(hoverTimer);clearTimeout(moveTimer);clearTimeout(completionTimer);clearTimeout(collapseTimer);savePosition();cliUpdates.close();unifiedUpdates.close();wslUpdates.close();failPending('앱 종료');tray?.destroy();void stopBackend().finally(()=>app.quit());});
+const smokeOptionalCli={on:false};
 function smokeCliOptions(){
   const completed=new Set();
   let claudeBusy=true;
@@ -223,7 +226,7 @@ function smokeCliOptions(){
     currentVersion:completed.has(provider)?'2.0.0':'1.0.0',latestVersion:'2.0.0',path:'C:/fixture/'+provider});
   return {
     listTargets:async()=>[windows,stopped],
-    command:async()=>({rows:['grok','claude','codex'].map(row)}),
+    command:async()=>({rows:[...['grok','claude','codex'].map(row),...(smokeOptionalCli.on?[row('gemini'),{provider:'agy',status:'manual',method:'manual',path:'C:/fixture/agy',currentVersion:'1.0.0',latestVersion:'1.2.0',message:'Antigravity 공식 안내에 따라 직접 업데이트하세요.'}]:[])]}),
     start:async file=>{
       const batch=JSON.parse(fs.readFileSync(file,'utf8'));
       for(const item of batch.items){
@@ -260,6 +263,17 @@ async function smokeCliButtons(assert){
   assert.equal(await bar.webContents.executeJavaScript("document.getElementById('cli-updates').hidden"),true);
   await click(select('wsl:Fixture||refresh'));
   await wait("document.querySelectorAll('.cli-target')[1]?.querySelectorAll('.cli-row').length===3");
+  // Optional providers appear in the same list only when the Gateway reports them.
+  smokeOptionalCli.on=true;
+  await click(select('windows||refresh'));
+  await wait("document.querySelector('.cli-row[data-provider=gemini]')?.dataset.status==='available'&&document.querySelector('.cli-row[data-provider=agy]')?.dataset.status==='manual'");
+  assert.equal(await view.executeJavaScript("document.querySelector('.cli-row[data-provider=agy] .cli-manual').textContent"),'Antigravity 공식 안내에 따라 직접 업데이트하세요.');
+  assert.equal(await view.executeJavaScript("document.querySelector('[data-cli-key=\"windows|agy|update\"]')"),null);
+  assert.equal(await bar.webContents.executeJavaScript("document.getElementById('cli-count').textContent"),'1');
+  await click(select('windows|gemini|update'));
+  await wait("document.querySelector('.cli-row[data-provider=gemini]')?.dataset.status==='updated'");
+  assert.equal(await view.executeJavaScript("document.querySelector('.cli-row[data-provider=agy]').dataset.status"),'manual');
+  smokeOptionalCli.on=false;
   await view.executeJavaScript("document.querySelector('#cli-section').open=false;window.scrollTo(0,0)");
 }
 async function runSmoke(){
@@ -268,7 +282,7 @@ async function runSmoke(){
     assert.equal(bar.isAlwaysOnTop(),true);assert.equal(panel.isAlwaysOnTop(),true);await bar.webContents.executeJavaScript("document.querySelector('#pin').click()");await new Promise(r=>setTimeout(r,80));assert.equal(bar.isAlwaysOnTop(),false);assert.equal(panel.isAlwaysOnTop(),false);assert.equal(loadPosition().pinned,false);assert.equal(await bar.webContents.executeJavaScript("document.querySelector('#pin').getAttribute('aria-pressed')"),'false');togglePin();assert.equal(bar.isAlwaysOnTop(),true);assert.equal(panel.isAlwaysOnTop(),true);assert.equal(loadPosition().pinned,true);
     const now=new Date().toISOString();state={refreshing:false,error:null,snapshot:{generatedAt:now,providers:['grok','claude','codex'].map((provider,i)=>({provider,enabled:true,available:true,authenticated:true,account:{status:'authenticated',email:`${provider}@example.com`,organization:i===0?'Sample Team':null,source:'fixture',observedAt:now},version:'fixture',model:i===0?'grok-4.7':'auto',effort:i===0?'xhigh':'auto',quota:{state:i===1?'unknown':'available',usedPercent:i===1?undefined:i===0?89:13,remainingPercent:i===1?undefined:i===0?11:87,source:i===1?'unknown':'fixture',resetsAt:new Date(Date.now()+3600000).toISOString(),observedAt:now}})),jobs:[]}};broadcast();
     await new Promise(r=>setTimeout(r,180));
-    assert.equal(await bar.webContents.executeJavaScript("document.querySelectorAll('[data-agent]').length"),3);
+    assert.equal(await bar.webContents.executeJavaScript("document.querySelectorAll('[data-agent]:not([hidden])').length"),3);assert.equal(await bar.webContents.executeJavaScript("document.querySelectorAll('[data-agent]').length"),5);assert.ok(Math.abs(bar.getBounds().width-computeBarWidth(barExtra,0))<=(forcedDpi>1?4:0));
     state.snapshot.jobs=['grok','claude','codex'].map(provider=>({project:'sample-project',isolated:true,originalCwd:'C:/dev/sample-project',cwd:'C:/Temp/fixture/sample-project',status:'completed',providers:[{provider}]}));broadcast();
     for(const provider of ['grok','claude','codex']){openPanel(provider);await new Promise(r=>setTimeout(r,40));assert.equal(await panel.webContents.executeJavaScript("document.querySelector('.job-name').textContent"),'sample-project · 격리 작업');assert.match(await panel.webContents.executeJavaScript("document.querySelector('.job-name').title"),/C:\/dev\/sample-project[\s\S]*C:\/Temp\/fixture\/sample-project/);}
     fs.writeFileSync(path.join(out,'project-detail.png'),await captureReady(panel));closePanel();
@@ -345,6 +359,32 @@ async function runSmoke(){
     }
     state.snapshot.providers[0].quota={state:'unknown',usedPercent:null,remainingPercent:null,unavailableReason:'missing_percentage',note:'공식 Grok 응답에서 사용률 값이 제공되지 않았습니다.',stale:false};broadcast();openPanel('grok');await new Promise(r=>setTimeout(r,50));
     assert.equal(await bar.webContents.executeJavaScript("document.querySelector('[data-agent=grok] b').textContent"),'미제공');assert.equal(await panel.webContents.executeJavaScript("document.querySelector('#used').textContent"),'미제공');assert.match(await panel.webContents.executeJavaScript("document.querySelector('#notice').textContent"),/제공되지/);
+    {
+      // Optional Gemini (Google CLI) and Agy (Antigravity CLI): hidden by default, honest about unavailable quota.
+      const evalBar=code=>bar.webContents.executeJavaScript(code),evalPanel=code=>panel.webContents.executeJavaScript(code),pause=ms=>new Promise(r=>setTimeout(r,ms));
+      const defaults=state.snapshot.providers.length;assert.equal(defaults,3);const baseWidth=bar.getBounds().width;
+      state.snapshot.providers.push(
+        {provider:'gemini',enabled:true,available:true,authenticated:true,version:'fixture',account:{status:'authenticated',email:'gemini@example.com',source:'fixture',observedAt:now},quota:{state:'unknown',usedPercent:null,remainingPercent:null,source:'unavailable',stale:false,windows:[]}},
+        {provider:'agy',enabled:true,available:true,authenticated:false,account:{status:'unauthenticated'},quota:{state:'unknown',usedPercent:null,remainingPercent:null,source:'unavailable',stale:false,windows:[]}});
+      broadcast();await pause(200);
+      assert.equal(await evalBar("document.querySelectorAll('[data-agent]:not([hidden])').length"),5);
+      if(!(forcedDpi>1))assert.equal(bar.getBounds().width,computeBarWidth(barExtra,2));assert.ok(bar.getBounds().width>baseWidth);
+      assert.deepEqual(await evalBar("['gemini','agy'].map(n=>document.querySelector('[data-agent='+n+'] .quota-number').textContent)"),['미제공','로그인']);
+      assert.match(await evalBar("document.querySelector('[data-agent=gemini]').title"),/사용률 미제공/);assert.match(await evalBar("document.querySelector('[data-agent=agy]').title"),/로그인 필요/);
+      assert.ok(await evalBar("(()=>{const bar=document.querySelector('.bar');return bar.scrollWidth<=bar.clientWidth+1})()"),'5-provider bar overflows');
+      fs.writeFileSync(path.join(out,'bar-optional-providers.png'),await captureReady(bar));
+      openPanel('gemini');await pause(60);
+      assert.equal(await evalPanel("document.querySelector('#name').textContent"),'Gemini');assert.equal(await evalPanel("document.querySelector('#used').textContent"),'미제공');
+      assert.match(await evalPanel("document.querySelector('#remaining').textContent"),/제공하지 않음/);assert.equal(await evalPanel("document.querySelector('#account').textContent"),'gemini@example.com');assert.equal(await evalPanel("document.querySelector('#fill').style.width"),'0%');
+      fs.writeFileSync(path.join(out,'detail-gemini.png'),await captureReady(panel));
+      openPanel('agy');await pause(60);
+      assert.equal(await evalPanel("document.querySelector('#name').textContent"),'Antigravity');assert.equal(await evalPanel("document.querySelector('#connection').textContent"),'로그인 필요');assert.equal(await evalPanel("document.querySelector('#account').textContent"),'로그인 필요');
+      state.snapshot.providers[3].quota={state:'available',usedPercent:40,remainingPercent:60,source:'fixture',stale:false,windows:[]};broadcast();await pause(60);
+      assert.equal(await evalBar("document.querySelector('[data-agent=gemini] .quota-number').textContent"),'40%');
+      state.snapshot.providers[4].available=false;broadcast();await pause(60);assert.equal(await evalBar("document.querySelector('[data-agent=agy] .quota-number').textContent"),'미설치');
+      state.snapshot.providers.splice(3,2);broadcast();openPanel('grok');await pause(200);
+      assert.equal(await evalBar("document.querySelectorAll('[data-agent]:not([hidden])').length"),3);if(!(forcedDpi>1))assert.equal(bar.getBounds().width,baseWidth);
+    }
     const outside={x:-100000,y:-100000};hoverStep(outside,1000);const card=panel.getBounds();hoverStep({x:card.x+20,y:card.y+20},1200);assert.equal(panel.isVisible(),true);hoverStep(outside,1400);hoverStep(outside,1721);assert.equal(panel.isVisible(),false);
     const bounds=bar.getBounds();bar.setPosition(bounds.x+25,bounds.y+25);reposition();assert.deepEqual(loadPosition(),{x:bar.getBounds().x,y:bar.getBounds().y,pinned});
     const loginEntry=()=>menuTemplate().find(item=>item.type==='checkbox'&&item.label.startsWith('Windows 로그인 시 자동 실행'));const savedWindow=fs.readFileSync(settingsFile,'utf8'),savedBounds=bar.getBounds();
@@ -423,7 +463,7 @@ async function runSmoke(){
     for(const theme of ['light','dark']){nativeTheme.themeSource=theme;for(const scale of scales){updates.webContents.setZoomFactor(scale);updates.webContents.send('update-state',combinedFixture);bar.webContents.send('update-state',combinedFixture);await new Promise(r=>setTimeout(r,120));assert.ok(await updates.webContents.executeJavaScript('document.documentElement.scrollWidth-document.documentElement.clientWidth<=1'));assert.equal(await updates.webContents.executeJavaScript("document.querySelector('#progress-label').textContent"),'55%');fs.writeFileSync(path.join(out,`unified-${theme}-${Math.round(scale*100)}.png`),await captureReady(updates));}}
     fs.writeFileSync(path.join(out,'bar-unified-progress.png'),await captureReady(bar));
     combinedFixture.phase='idle';combinedFixture.unified={...combinedFixture.unified,active:false,status:'partial',canCancel:false,message:'WSL 업데이트 완료 · Windows 작업 실행 중으로 설치 보류',targets:[{...combinedFixture.unified.targets[0],status:'completed'},{...combinedFixture.unified.targets[1],status:'blocked'}]};combinedFixture.updateAction.active=false;combinedFixture.updateAction.canStart=true;updates.webContents.setZoomFactor(1);updates.webContents.send('update-state',combinedFixture);bar.webContents.send('update-state',combinedFixture);await new Promise(r=>setTimeout(r,120));assert.equal(await updates.webContents.executeJavaScript("document.querySelector('#unified').dataset.tone"),'error');fs.writeFileSync(path.join(out,'unified-partial.png'),await captureReady(updates));
-    fs.writeFileSync(path.join(out,'smoke.json'),JSON.stringify({passed:true,checks:['three agents','hover expands','unknown quota','panel crossing remains open','outside delay collapses','position persisted','login item fake API','updater light/dark and states','WSL absent/stopped/installed/progress states'],uiScaleEmulation:forcedDpi>1?{method:'Electron --force-device-scale-factor',factor:forcedDpi,observed:dpr}:{method:'Electron webContents.setZoomFactor',factors:scales,observed:dpr},stateDir}));console.log('MONITOR_SMOKE_OK');app.quit();
+    fs.writeFileSync(path.join(out,'smoke.json'),JSON.stringify({passed:true,checks:['three agents','optional gemini/agy bar and detail','optional CLI manager rows','hover expands','unknown quota','panel crossing remains open','outside delay collapses','position persisted','login item fake API','updater light/dark and states','WSL absent/stopped/installed/progress states'],uiScaleEmulation:forcedDpi>1?{method:'Electron --force-device-scale-factor',factor:forcedDpi,observed:dpr}:{method:'Electron webContents.setZoomFactor',factors:scales,observed:dpr},stateDir}));console.log('MONITOR_SMOKE_OK');app.quit();
   }catch(error){console.error(error);app.exit(1);}
 }
 

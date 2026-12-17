@@ -111,7 +111,7 @@ export class JobManager {
       job.status='running';await this.persist(entry);
       job.result=await this.runner(job.kind,input,controller.signal,{onActivity:event=>{
         job.lastActivityAt=new Date().toISOString();job.activity=event;entry.dirty=true;
-        if(['codex_turn_completed','claude_turn_completed','grok_turn_completed'].includes(String(event.type)))job.runtimeEvidence={...job.runtimeEvidence,turnCompletedAt:job.lastActivityAt,completedProvider:event.provider??String(event.type).split('_')[0],...(event.type==='codex_turn_completed'?{codexTurnCompletedAt:job.lastActivityAt}:{})};
+        if(['codex_turn_completed','claude_turn_completed','grok_turn_completed','gemini_turn_completed','agy_turn_completed'].includes(String(event.type)))job.runtimeEvidence={...job.runtimeEvidence,turnCompletedAt:job.lastActivityAt,completedProvider:event.provider??String(event.type).split('_')[0],...(event.type==='codex_turn_completed'?{codexTurnCompletedAt:job.lastActivityAt}:{})};
         if(event.type==='process_cleanup')job.runtimeEvidence={...job.runtimeEvidence,processCleanup:event};
       }});
       job.status=job.result.errorKind==='cancelled'?'cancelled':job.result.error?'failed':'completed';

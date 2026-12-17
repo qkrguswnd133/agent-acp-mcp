@@ -144,3 +144,7 @@ A remaining process with unrelated or unknown workspace evidence preserves a suc
 ## Codex CLI-applied speed
 
 For Codex results, report `executionSpeed.requested` and the same work thread's `executionSpeed.effective` when `effectiveVerified=true` (for example, "Fast — CLI applied"). Its `effectiveSource` identifies the app-server acknowledgement. This is separate from `executionSpeed.observed`/`verified`, which require backend/provider result evidence and may remain unavailable. Do not call all speed telemetry unavailable when the CLI-applied value is verified. Never attach a status query or another session's settings to the work result.
+
+## Optional Google CLIs
+
+When enabled, select Gemini CLI with `provider="gemini"` and Antigravity CLI with `provider="agy"`. Check `agent_status` and `agent_models` before delegation. Omit fields configured as `default`. Supply a concrete value and selection_reason for each auto field. Never switch accounts or substitute a different provider for an explicit target.

@@ -7,6 +7,16 @@ startup_timeout_sec = 30
 tool_timeout_sec = 180
 
 [mcp_servers.agent.env]
+# Optional, independent Google CLI providers. Use Google sign-in, not API keys.
+GEMINI_ENABLED = "false"
+AGY_ENABLED = "false"
+# default uses the CLI default. auto requires parent selection + selection_reason.
+GEMINI_MODEL = "default"
+AGY_MODEL = "default"
+# default, auto, none, low, medium, high, xhigh, max (model support varies).
+AGY_EFFORT = "default"
+# Set GEMINI_CLI and AGY_CLI to absolute paths only if discovery fails.
+
 # Persistent self-provider default: "true" allows host-provider calls in auto and explicit routing.
 # "false" blocks by default. Per-call boolean override takes precedence; auto includes host when true.
 ALLOW_SELF_PROVIDER = "false"

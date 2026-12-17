@@ -1,5 +1,5 @@
 let state={},selected='grok';
-const names={grok:'Grok',claude:'Claude',codex:'Codex'},colors={grok:'#b4a6f5',claude:'#dca888',codex:'#8ac9b4'};
+const names={grok:'Grok',claude:'Claude',codex:'Codex',gemini:'Gemini',agy:'Antigravity'},colors={grok:'#b4a6f5',claude:'#dca888',codex:'#8ac9b4',gemini:'#8fb4f0',agy:'#e59fc4'},optionalProviders=['gemini','agy'];
 const $=id=>document.getElementById(id);
 function timestamp(value){if(typeof value==='number')return value<1e11?value*1000:value;return Date.parse(value);}
 function formatTime(value){const time=timestamp(value);return Number.isFinite(time)?new Date(time).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'확인 불가';}
@@ -8,10 +8,11 @@ function render(){const p=state.snapshot?.providers?.find(p=>p.provider===select
   $('credit-balance').textContent=selected==='codex'?codexCreditLabel(q,p?.authenticated,stale):'';
   document.documentElement.dataset.provider=selected;
   document.documentElement.dataset.usage=stale?'stale':q.state==='exhausted'?'limited':!valid?'unknown':q.usedPercent>=90?'limited':q.usedPercent>=70?'warning':'ready';
-  const missing=q.unavailableReason==='missing_percentage';
+  // Optional CLIs often expose no subscription percentage; say so instead of implying a failure or inventing a value.
+  const optional=optionalProviders.includes(selected),missing=q.unavailableReason==='missing_percentage'||(optional&&!valid&&!stale&&!!p&&p.enabled!==false&&p.available!==false&&p.authenticated!==false&&q.state!=='exhausted');
   document.documentElement.style.setProperty('--accent',colors[selected]);$('name').textContent=names[selected];$('manage-cli').setAttribute('aria-label',`${names[selected]} CLI 업데이트 관리`);$('avatar').textContent=names[selected][0];$('connection').textContent=!p?'상태를 가져오는 중':p.enabled===false?'사용 중지':p.available===false?'CLI 연결 확인 필요':p.authenticated===false?'로그인 필요':p.authenticated===true?'로그인됨 · 로컬 CLI':'로그인 상태 확인 불가';
   const windowLabel=q.windows?.find(w=>w.id===q.selectedWindow)?.label;
-  $('quota-label').textContent=[windowLabel,stale?'마지막 확인값':q.limitKind==='rate_limited'?'요청 제한':q.state==='exhausted'?'사용 제한':valid?'사용됨':missing?'사용률 미제공':'확인 불가'].filter(Boolean).join(' · ');$('used').textContent=valid?`${q.usedPercent}%`:(missing?'미제공':'—');$('remaining').textContent=typeof q.remainingPercent==='number'?`${q.remainingPercent}% 남음`:missing?'자동 갱신 중':'잔여 사용률 확인 불가';$('fill').style.width=`${valid?Math.max(0,Math.min(100,q.usedPercent)):0}%`;$('fill').classList.toggle('warning',valid&&q.usedPercent>=70);
+  $('quota-label').textContent=[windowLabel,stale?'마지막 확인값':q.limitKind==='rate_limited'?'요청 제한':q.state==='exhausted'?'사용 제한':valid?'사용됨':missing?'사용률 미제공':'확인 불가'].filter(Boolean).join(' · ');$('used').textContent=valid?`${q.usedPercent}%`:(missing?'미제공':'—');$('remaining').textContent=typeof q.remainingPercent==='number'?`${q.remainingPercent}% 남음`:missing?(optional?'CLI가 사용률을 제공하지 않음':'자동 갱신 중'):'잔여 사용률 확인 불가';$('fill').style.width=`${valid?Math.max(0,Math.min(100,q.usedPercent)):0}%`;$('fill').classList.toggle('warning',valid&&q.usedPercent>=70);
   $('quota-windows').replaceChildren();const windows=[...(q.windows??[])];
   if(selected==='claude'&&!windows.some(w=>w.id==='seven_day_fable'))windows.push({id:'seven_day_fable',label:'주간 · Fable',usedPercent:null,remainingPercent:null,resetsAt:null});
   const rank=id=>id==='five_hour'?0:id==='seven_day'?1:id==='seven_day_fable'?2:3;windows.sort((a,b)=>rank(a.id)-rank(b.id));$('quota-windows').hidden=windows.length===0;

@@ -2,7 +2,7 @@ import {modelPolicy,effortPolicy} from './config.js';
 import type {RunInput,ProviderName,ProviderRunResult} from './types.js';
 import type {ModelCatalog} from './model-catalog.js';
 import {validateExecutionSpeed,withExecutionSpeed,SpeedSettingError} from './execution-speed.js';
-const providers:ProviderName[]=['grok','claude','codex'];
+import {providerNames as providers} from './types.js';
 export interface SelectedSetting {value:string;source:'parent'|'configured';reason?:string}
 export interface RunSelection {model:SelectedSetting;effort:SelectedSetting}
 export class ModelSelectionError extends Error {

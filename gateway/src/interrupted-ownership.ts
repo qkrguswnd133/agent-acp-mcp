@@ -92,7 +92,7 @@ export function assertInterruptedOwnershipAbsent(input:InterruptedOwnershipInput
  for(const item of processes){
   if(selfLineage.has(item.pid)||(finished&&!ownerReused&&item.pid===input.ownerPid))continue;
   if(item.cwd&&references(item.cwd)||item.commandLine&&references(item.commandLine))throw Error(`Process ${item.pid} still references the interrupted workspace; preserved`);
-  if(!item.commandLine?.trim()&&/^(?:node|grok|claude|codex|pwsh|powershell|cmd|bash|sh|python(?:\d+(?:\.\d+)?)?|git|java|gradle)(?:\.exe)?$/i.test(item.name)){
+  if(!item.commandLine?.trim()&&/^(?:node|grok|claude|codex|gemini|agy|pwsh|powershell|cmd|bash|sh|python(?:\d+(?:\.\d+)?)?|git|java|gradle)(?:\.exe)?$/i.test(item.name)){
    if(unrelatedService(item)){warnings.push({pid:item.pid,imageName:item.name,createdAt:item.createdAt!,sessionId:item.sessionId!,reason:'Pre-existing session-0 service with a complete independent process ancestry; no target workspace reference observed'});continue;}
    throw Object.assign(Error(`Process ${item.pid} has unreadable command data; interrupted workspace ownership is unknown`),{ownershipCheck:{pid:item.pid,imageName:item.name,createdAt:item.createdAt??null,sessionId:item.sessionId??null,decision:'unknown',workspacePaths:input.workspacePaths,reason:'No positive proof that this unreadable process is unrelated to the target worktree'}});
   }

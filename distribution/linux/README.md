@@ -1,5 +1,22 @@
 # Linux Gateway installation and updates
 
+## Google CLI 선택 설정
+
+| MCP provider | 로그인 | 활성화할 환경 변수 |
+| --- | --- | --- |
+| **gemini** | [Gemini CLI](https://github.com/google-gemini/gemini-cli)에서 조직용 Gemini Code Assist 계정으로 Google 로그인 | `GEMINI_ENABLED="true"` |
+| **agy** | [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 1.5.22 이상에서 Google 로그인 후 `agy usage --json` 확인 | `AGY_ENABLED="true"` |
+
+둘 다 기본값은 꺼짐입니다. 각 환경에 원하는 CLI를 설치하고 로그인한 뒤 Codex의 `[mcp_servers.agent.env]` 또는 Claude의 `mcpServers.agent.env`에 문자열로 설정하세요. 두 항목을 함께 켜도 됩니다. CLI 탐색에 실패하면 해당 환경의 절대 경로를 `GEMINI_CLI` 또는 `AGY_CLI`로 지정하세요. Windows와 Linux·WSL 설정은 독립적입니다. Windows Monitor는 Codex 설정을 읽습니다. Claude만 사용한다면 Monitor 폴더의 `agent-monitor.config.json` 의 `env`에도 같은 값을 지정하세요.
+
+MCP를 재연결하고 Monitor를 다시 연 뒤 `agent_status`와 `agent_models(provider="gemini,agy")`로 확인합니다. 위임 시 `provider="gemini"` 또는 `provider="agy"`로 구분합니다. 활성화하면 자동 라우팅 후보에도 포함되며 인증·한도·자기 호출 제한은 그대로 적용됩니다. Google API 키를 전달하지 않습니다. Gemini 로그인은 로컬 Google OAuth 세션을 기준으로 판정하므로 조직 라이선스와 실제 모델 접근 권한은 첫 실행 때 확인됩니다. 외부 인증이나 로컬에서 확인할 수 없는 로그인은 차단합니다.
+
+`GEMINI_MODEL`과 `AGY_MODEL`의 기본값 `default`는 CLI 선택을 따릅니다. 모델 ID로 고정하거나 `auto`로 두고 parent가 모델과 `selection_reason`을 전달할 수 있습니다. `AGY_EFFORT`는 기본값 `default`, `auto` 또는 모델에서 지원하는 none, low, medium, high, xhigh, max를 사용합니다. Gemini CLI의 별도 effort와 두 CLI의 속도 변경은 지원하지 않습니다. 실제 모델·사용량·한도를 확인할 수 없을 때는 추정하지 않습니다.
+
+읽기 작업은 plan 모드, 구현은 Gemini의 auto_edit 또는 Antigravity의 accept-edits 모드를 사용합니다. 명령 실행 권한은 CLI의 승인 정책에 따릅니다. 자동으로 모든 권한을 허용하지 않습니다. 공식 Gemini npm 설치본은 Monitor 또는 Linux의 `agent-acp cli update gemini`에서 업데이트합니다. Antigravity는 버전을 확인한 후 터미널에서 `agy update`를 직접 실행하세요.
+
+
+
 ## Update a provider CLI on Linux or WSL
 
 Run these commands from the account that runs the Gateway. The first command checks the installed versions and update channels. Choose a single provider or request all eligible updates in sequence.

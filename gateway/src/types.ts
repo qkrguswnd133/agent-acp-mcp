@@ -1,4 +1,7 @@
-export type ProviderName = 'grok' | 'claude' | 'codex';
+export const providerNames = ['grok','claude','codex','gemini','agy'] as const;
+export type ProviderName = typeof providerNames[number];
+export type GoogleName = Extract<ProviderName, 'gemini'|'agy'>;
+export function isGoogle(name:ProviderName):name is GoogleName {return name==='gemini'||name==='agy';}
 export type HostProvider = ProviderName | 'unknown';
 export type AgentKind = 'agent_ask' | 'agent_review' | 'agent_investigate' | 'agent_implement';
 export type QuotaState = 'available' | 'exhausted' | 'unknown';

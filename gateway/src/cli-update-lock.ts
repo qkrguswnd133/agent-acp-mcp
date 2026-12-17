@@ -1,3 +1,4 @@
+import {providerNames} from './types.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,7 +19,7 @@ type Options = {
 const defaultDir=()=>path.join(os.homedir(),'.agent-acp-mcp','cli-leases');
 const absent=(error:unknown)=>(error as NodeJS.ErrnoException).code==='ENOENT';
 const busy=(message:string)=>Object.assign(new Error(message),{code:'CLI_UPDATE_BUSY'});
-const validProviders=new Set(['grok','claude','codex']);
+const validProviders=new Set<string>(providerNames);
 const generations=new Map<string,string>();
 
 async function ensureDirectory(directory:string){
@@ -50,7 +51,7 @@ async function checkClaims(directory:string,scope:string,writing:boolean,ours:st
  let inventory:ProcessInventory|undefined;
  for(const name of await names(directory)){
   if(name===ours)continue;
-  const match=/^(grok|claude|codex|npm-[a-f0-9]{64})-(read|write)-(\d+)-([\da-f-]{36})$/i.exec(name);
+  const match=/^(grok|claude|codex|gemini|agy|npm-[a-f0-9]{64})-(read|write)-(\d+)-([\da-f-]{36})$/i.exec(name);
   if(!match||match[1]!==scope||(!writing&&match[2]==='read'))continue;
   const pid=Number(match[3]),file=path.join(directory,name);
   if(livePid(pid)){
@@ -114,7 +115,7 @@ export function processUsesCli(row:RecordedProcessIdentity,provider:ProviderName
    if(!option.startsWith('-')){entry=option;break;}
   }
   if(matches(entry,true))return true;
-  if(!paths.length&&entry?.replaceAll('\\','/').includes('/'+({'codex':'@openai/codex','grok':'@xai-official/grok','claude':'@anthropic-ai/claude-code'}[provider])+'/'))return true;
+  if(provider!=='agy'&&!paths.length&&entry?.replaceAll('\\','/').includes('/'+({'codex':'@openai/codex','grok':'@xai-official/grok','claude':'@anthropic-ai/claude-code','gemini':'@google/gemini-cli'}[provider])+'/'))return true;
  }
  if(image!==provider)return false;
  // A process title can replace argv[0] (e.g. Node-based Claude). A visible
@@ -150,7 +151,7 @@ async function assertAppIdle(install:string,state:string){
 }
 function withPackageManager<T>(directory:string,paths:readonly string[],action:()=>Promise<T>){
  // npm installs for distinct agents can rewrite the same global node_modules.
- const npm=/^(.*[\\/]node_modules)[\\/]@(?:openai[\\/]codex|anthropic-ai[\\/]claude-code|xai-official[\\/]grok)$/i;
+ const npm=/^(.*[\\/]node_modules)[\\/]@(?:openai[\\/]codex|anthropic-ai[\\/]claude-code|xai-official[\\/]grok|google[\\/]gemini-cli)$/i;
  const modules=paths.map(p=>npm.exec(normalized(p,process.platform))?.[1]).find(Boolean);
  if(!modules)return action();
  const scope='npm-'+createHash('sha256').update(modules).digest('hex');
@@ -194,7 +195,17 @@ export function guardProviderCli(adapter:ProviderAdapter):ProviderAdapter{
   status:force=>read(()=>adapter.status(force)),
   run:(kind,input,signal,hooks)=>read(()=>adapter.run(kind,input,signal,hooks)),
   cliStatus:()=>read(()=>adapter.cliStatus()),
-  update:()=>withCliUpdateLock(adapter.name,()=>adapter.update()),
+  update:async()=>{
+   if(adapter.name!=='gemini')return withCliUpdateLock(adapter.name,()=>adapter.update());
+   const {inspectCli,applyCli}=await import('./cli-update-providers.js');
+   const row=await read(()=>inspectCli('gemini'));
+   if(row.status!=='available')return {...row,updated:false};
+   return withCliUpdateLock('gemini',async()=>{
+    const result=await applyCli('gemini',row);
+    adapter.invalidateCliCaches?.();
+    return {...result,updated:result.status==='current'&&result.currentVersion===row.latestVersion};
+   },{targetPath:row.path??undefined,processPaths:row.processPaths});
+  },
   ...(adapter.models?{models:(force?:boolean)=>read(()=>adapter.models!(force))}:{})
  };
 }

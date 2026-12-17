@@ -1,0 +1,8 @@
+{
+  "gateway": [
+    "Gemini CLI(gemini)와 Antigravity CLI(agy)를 Windows와 Linux에서 개별로 활성화하고 위임할 수 있습니다. 기본 설정은 두 CLI 모두 꺼짐입니다."
+  ],
+  "monitor": [
+    "활성화한 Google CLI만 상단 바와 상세보기에 추가합니다. Gemini 공식 npm 설치본은 업데이트를 지원하며 Antigravity는 설치 버전과 수동 업데이트 방법을 표시합니다."
+  ]
+}
