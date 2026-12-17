@@ -99,6 +99,54 @@ function identity(row, recorded) {
   return time(row.createdAt) > started ? 'reused' : 'alive';
 }
 
+// Windows publishes once at startup. Only Linux publishes a heartbeat.
+// Both installers still require live maintenance acknowledgements before
+// replacing the Gateway, even after this advisory preflight passes.
+function registryBlocker(record, platform) {
+  const updated = time(record.updatedAt);
+  if (updated === null || typeof record.idle !== 'boolean' ||
+      (record.platform !== undefined && record.platform !== platform)) return 'invalid_snapshot';
+  if (platform === 'linux' && Date.now() - updated > 5000) return 'stale_heartbeat';
+  return record.idle ? null : 'busy';
+}
+
+function describeBlocker(item, isJob) {
+  const { status, ownerPid, ownership, childPids = [] } = item;
+  const id = typeof item.id === 'string' && /^[a-z0-9_.-]+$/i.test(item.id) ? ' ' + item.id.slice(0, 8) : '';
+  const owner = validPid(ownerPid) ? 'PID ' + ownerPid : 'PID 미확인';
+  const source = ownership === 'reused' || ownership === 'absent' ? '이전 ' + owner
+    : ownership === 'unknown' ? owner + ' 소유 확인 불가' : owner;
+  const children = childPids.length ? ' · 자식 PID ' + childPids.slice(0, 4).join(', ') +
+    (childPids.length > 4 ? ' 외 ' + (childPids.length - 4) + '개' : '') : '';
+  let label;
+  switch (status) {
+    case 'gateway_busy_or_unconfirmed':
+      label = item.cause === 'stale_heartbeat' ? 'Linux Gateway 상태가 5초 넘게 갱신되지 않음'
+        : item.cause === 'busy' ? 'Gateway 사용 중' : 'Gateway 유휴 상태 확인 불가';
+      break;
+    case 'provider_or_cli_activity': label = 'Gateway 하위 프로세스 실행 중'; break;
+    case 'maintenance_lock': label = '작업 폴더 정리 잠금' + id; break;
+    case 'update_maintenance': label = 'Gateway 유지보수 요청 처리 중'; break;
+    case 'update_lock_requires_release': label = '업데이트 잠금 확인 필요'; break;
+    case 'update_in_progress': label = '다른 업데이트 진행 중'; break;
+    case 'update_recovery_required': return '이전 업데이트' + id + ' 복구 상태 확인 필요';
+    default:
+      label = (isJob ? '위임 작업' : '유지보수 작업') + id +
+        (ownership !== 'alive' ? ' 종료 확인 필요' : status === 'queued' ? ' 대기 중' : status === 'cancelling' ? ' 취소 중' : ' 실행 중');
+  }
+  return label + ' (' + source + children + ')';
+}
+
+function blockingReason(jobs, operations) {
+  // A Gateway child can be present both in the job and in the live inventory.
+  const covered = new Set(jobs.filter(job => job.childPids.length).map(job => job.ownerPid));
+  const other = operations.filter(op => op.status !== 'provider_or_cli_activity' || !covered.has(op.ownerPid));
+  const rows = jobs.slice(0, 3).map(job => describeBlocker(job, true));
+  for (const op of other.slice(0, 3 - rows.length)) rows.push(describeBlocker(op, false));
+  const extra = jobs.length + other.length - rows.length;
+  return rows.join(' / ') + (extra ? ' 외 ' + extra + '건' : '');
+}
+
 async function checkReadiness(options = {}) {
   const result = { ready: false, activeJobs: [], activeOperations: [], gatewayPids: [] };
   const present = () => {
@@ -230,7 +278,7 @@ async function checkReadiness(options = {}) {
         if (item.name.endsWith('.json')) checkActive(await json(file, false, maxBytes), target, kind, file);
         else if (item.name.endsWith('.cleanup.lock')) {
           const lock = await json(file), owner = ownerState(lock);
-          if (!['absent', 'reused'].includes(owner.state) || owner.children?.length) result.activeOperations.push({ id: item.name, status: 'maintenance_lock', ownerPid: owner.pid ?? null, ownership: owner.state });
+          if (!['absent', 'reused'].includes(owner.state) || owner.children?.length) result.activeOperations.push({ id: item.name, status: 'maintenance_lock', ownerPid: owner.pid ?? null, ownership: owner.state, childPids: owner.children || [] });
         } else if (item.name.endsWith('.tmp')) throw Error('Gateway state is being written: ' + file);
       }
     };
@@ -248,7 +296,8 @@ async function checkReadiness(options = {}) {
       if (owner.state === 'unknown') throw Error('Gateway registry ownership is unknown for PID ' + record.pid);
       if (owner.state !== 'alive') continue;
       if (!result.gatewayPids.includes(record.pid)) result.gatewayPids.push(record.pid);
-      if (record.idle !== true || time(record.updatedAt) === null || Date.now() - time(record.updatedAt) > 5000) result.activeOperations.push({ id: 'gateway:' + record.pid, status: 'gateway_busy_or_unconfirmed', ownerPid: record.pid });
+      const cause = registryBlocker(record, platform);
+      if (cause) result.activeOperations.push({ id: 'gateway:' + record.pid, status: 'gateway_busy_or_unconfirmed', ownerPid: record.pid, cause });
     }
     for (const pid of result.gatewayPids) {
       const row = byPid.get(pid);
@@ -259,7 +308,7 @@ async function checkReadiness(options = {}) {
     const maintenance = await json(installRoot + '.maintenance.json', true);
     if (maintenance) {
       const owner = ownerState(maintenance);
-      if (!['absent', 'reused'].includes(owner.state) || owner.children?.length) result.activeOperations.push({ id: maintenance.operationId || 'maintenance', status: 'update_maintenance', ownerPid: owner.pid ?? null, ownership: owner.state });
+      if (!['absent', 'reused'].includes(owner.state) || owner.children?.length) result.activeOperations.push({ id: maintenance.operationId || 'maintenance', status: 'update_maintenance', ownerPid: owner.pid ?? null, ownership: owner.state, childPids: owner.children || [] });
     }
     const updateLock = await json(path.join(stateRoot, 'update.lock'), true);
     if (updateLock) result.activeOperations.push({ id: 'update.lock', status: 'update_lock_requires_release', ownerPid: updateLock.pid ?? null, ownership: ownerState(updateLock).state });
@@ -269,7 +318,7 @@ async function checkReadiness(options = {}) {
       const operation = await json(path.join(stateRoot, 'updates', 'operations', item.name));
       if (['starting', 'started', 'running'].includes(operation.status)) {
         const owner = ownerState(operation);
-        if (!['absent', 'reused'].includes(owner.state) || owner.children?.length) result.activeOperations.push({ id: operation.operationId || item.name, status: 'update_in_progress', ownerPid: owner.pid ?? null, ownership: owner.state });
+        if (!['absent', 'reused'].includes(owner.state) || owner.children?.length) result.activeOperations.push({ id: operation.operationId || item.name, status: 'update_in_progress', ownerPid: owner.pid ?? null, ownership: owner.state, childPids: owner.children || [] });
       }
     }
     for (const item of await list(path.join(stateRoot, 'updates', 'transactions'))) {
@@ -279,7 +328,7 @@ async function checkReadiness(options = {}) {
       if (!(['installed', 'rolled_back'].includes(tx.status) || (tx.status === 'failed' && ['restored', 'not_needed'].includes(tx.recovery)))) result.activeOperations.push({ id: tx.id || item.name, status: 'update_recovery_required' });
     }
     result.ready = !result.activeJobs.length && !result.activeOperations.length;
-    if (!result.ready) result.reason = result.activeJobs.length ? 'Gateway has active or unconfirmed jobs; finish them before updating' : 'Gateway has active maintenance, provider activity or an unresolved update; finish it before updating';
+    if (!result.ready) result.reason = blockingReason(result.activeJobs, result.activeOperations);
     return present();
   } catch (error) {
     result.reason = error instanceof Error ? error.message : String(error);

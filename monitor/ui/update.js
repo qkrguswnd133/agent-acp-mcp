@@ -22,20 +22,41 @@ function normalizeUnified(value){
   return {active,status,outcome:partial?'partial':status,message:unifiedText(value.message),canCancel:active&&value.canCancel===true,targets,currentId};
 }
 const unifiedFailure=unified=>!!unified&&!unified.active&&['partial','blocked','interrupted'].includes(unified.outcome);
+const unifiedReasonTarget=item=>unifiedErrorTargets.includes(item.status)&&!!item.message;
+// 실패/보류 헤더가 "대상: 사유" 형태로 대상 행의 사유를 그대로 반복하면 요약만 남기고, 반복되지 않는 오류는 보존한다.
+function unifiedHeader(unified){
+  if(!unifiedFailure(unified)||!unified.message)return unified.message;
+  const targets=unified.targets.filter(unifiedReasonTarget),names=new Set();let rest=unified.message;
+  for(const item of targets){const full=`${item.name}: ${item.message}`;if(rest.includes(full)){rest=rest.split(full).join('\n');names.add(item.name);}}
+  const kept=rest.split(/\n|\s\/\s/).map(part=>part.trim()).filter(part=>{
+    if(!part)return false;
+    const hit=targets.find(item=>part===item.message||
+      (unified.message.length===300&&unified.message.endsWith(part)&&part.startsWith(item.name+': ')&&
+        (item.name+': '+item.message).startsWith(part)));
+    if(hit)names.add(hit.name);
+    return !hit;
+  });
+  if(!names.size)return unified.message;
+  const list=[...names],label=list.length>3?`${list.slice(0,3).join(', ')} 외 ${list.length-3}개`:list.join(', ');
+  const summary=unified.outcome==='blocked'?`${label} 업데이트가 보류되었습니다. 아래 사유를 해결한 뒤 다시 시도하세요.`:`${label} 업데이트에 실패했습니다. 아래 사유를 확인한 뒤 다시 시도하세요.`;
+  return [summary,...kept].join(' ');
+}
 function renderUnified(unified){
   const panel=$('unified');if(!panel)return;
   panel.hidden=!unified||(!unified.active&&unified.status==='idle');if(panel.hidden)return;
   const tone=unifiedFailure(unified)?'error':unified.outcome==='completed'?'success':'neutral';
   panel.dataset.tone=tone;panel.dataset.status=unified.outcome;
   $('unified-status').textContent=unifiedStatusLabels[unified.outcome];
-  $('unified-message').textContent=unified.message;$('unified-message').setAttribute('role',tone==='error'?'alert':'status');
+  $('unified-message').textContent=unifiedHeader(unified);$('unified-message').setAttribute('role',tone==='error'?'alert':'status');
   const list=$('unified-targets');list.replaceChildren();
   for(const item of unified.targets){
     const row=document.createElement('li'),name=document.createElement('strong'),state=document.createElement('span');
     row.className='unified-target';row.dataset.status=item.status;row.dataset.kind=item.kind;if(item.id===unified.currentId){row.dataset.current='true';row.setAttribute('aria-current','true');}
     name.textContent=item.name;state.textContent=unifiedTargetLabels[item.status]||'확인 필요';row.append(name,state);
-    const versions=item.version||item.latestVersion?`${item.version||'알 수 없음'} → ${item.latestVersion||'알 수 없음'}`:'',detail=[versions,item.message].filter(Boolean).join(' · ');
-    if(detail){const small=document.createElement('small');small.textContent=detail;row.append(small);}
+    const versions=item.version||item.latestVersion?`${item.version||'알 수 없음'} → ${item.latestVersion||'알 수 없음'}`:'';
+    if(unifiedReasonTarget(item)){
+      for(const [text,className] of [[versions,''],[item.message,'unified-reason']]){if(!text)continue;const small=document.createElement('small');small.textContent=text;if(className)small.className=className;row.append(small);}
+    }else{const detail=[versions,item.message].filter(Boolean).join(' · ');if(detail){const small=document.createElement('small');small.textContent=detail;row.append(small);}}
     list.append(row);
   }
 }

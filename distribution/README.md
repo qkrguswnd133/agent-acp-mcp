@@ -1,5 +1,11 @@
 # 설치, 업데이트, 릴리스
 
+## 2.12.1 전체 업데이트 보류 오류 수정
+
+Windows에서 유휴 Gateway의 시작 기록이 5초 이상 지났다는 이유로 전체 업데이트가 보류되던 문제를 수정했습니다. Linux·WSL은 기존의 5초 상태 갱신 검사를 유지합니다. 업데이트를 막는 작업이나 프로세스가 있으면 해당 환경에 사유와 확인 가능한 PID가 표시됩니다.
+
+**기존 Monitor에서 전체 업데이트가 계속 보류되는 경우**에는 작업이 끝난 뒤 **소프트웨어 업데이트 → 개별 업데이트 → Windows만 업데이트**로 먼저 Monitor 1.8.1을 설치하세요. Monitor가 다시 열리면 **전체 업데이트**로 WSL을 업데이트합니다. 두 경로 모두 설치 직전에 Gateway의 유휴 상태를 다시 확인합니다. 작업 중인 프로세스를 강제로 종료하거나 잠금 파일을 삭제하지 마세요.
+
 ### 통합 설정 사용법
 
 1. Windows에서 Agent Monitor 상단 바의 **톱니바퀴**를 누릅니다. 환경을 Windows 또는 원하는 WSL 배포판으로 선택하고, **설정할 앱**에서 작업을 맡길 앱을 고릅니다. 중지된 WSL은 직접 시작할 때만 열립니다.
@@ -60,7 +66,7 @@ MCP 서버 `env`에 `CODEX_SPEED`, `CLAUDE_SPEED`, `GROK_SPEED`를 지정할 수
 
 ## 2.6.0 Linux / WSL 업데이트
 
-현재 배포는 **2.12.0**, Gateway는 **2.12.0**, Windows Monitor는 **1.8.0**입니다. **전체 업데이트** 버튼으로 설치된 WSL Gateway들을 먼저 업데이트하고 Windows Gateway·Monitor를 마지막에 업데이트합니다. 설치 전에 모든 대상의 작업 상태를 확인합니다. [통합 업데이트 안내](UNIFIED-UPDATE.md)를 확인하세요. Linux·WSL의 최초 설치는 [Linux 설치 설명](https://github.com/qkrguswnd133/agent-acp-mcp/blob/main/distribution/linux/README.md)을 따릅니다. Linux에는 Gateway만 설치하며 Windows ZIP이나 Node 모듈을 임의 복사하지 않습니다.
+현재 배포는 **2.12.1**, Gateway는 **2.12.0**, Windows Monitor는 **1.8.1**입니다. **전체 업데이트** 버튼으로 설치된 WSL Gateway들을 먼저 업데이트하고 Windows Gateway·Monitor를 마지막에 업데이트합니다. 설치 전에 모든 대상의 작업 상태를 확인합니다. [통합 업데이트 안내](UNIFIED-UPDATE.md)를 확인하세요. Linux·WSL의 최초 설치는 [Linux 설치 설명](https://github.com/qkrguswnd133/agent-acp-mcp/blob/main/distribution/linux/README.md)을 따릅니다. Linux에는 Gateway만 설치하며 Windows ZIP이나 Node 모듈을 임의 복사하지 않습니다.
 
 **2.7.0 도구 변경:** cleanup·forget·migrate·recover는 dry_run도 `operation_id`를 즉시 반환합니다. `agent_operation_status`로 완료/실패와 결과를 확인하세요. `background=false`는 기존 동기 동작을 선택하지만 큰 폴더에서는 호스트 요청 제한에 걸릴 수 있습니다. `verbose=true`도 전체 결과의 artifact 경로를 반환합니다. 업데이트 후 MCP를 재연결하고 배포본의 Parent 지침을 병합하세요. 현재 개인 설정·지침은 자동 변경하지 않습니다.
 

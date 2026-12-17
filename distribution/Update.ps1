@@ -206,7 +206,7 @@ function AssertNoActiveJobs([string]$Gateway) {
                         Write-Host "Preserving interrupted job record with $identity Gateway PID ${jobOwner}${detail}: $($file.Name)"
                         continue
                     }
-                    throw "Unfinished job ($status): $($file.Name). Gateway owner is $identity; $($children -join '; ')."
+                    throw "Unfinished job ($status): $($file.Name). Gateway PID $jobOwner ownership is $identity; $($children -join '; ')."
                 }
                 throw "Unfinished job ($status): $($file.Name). Gateway PID $jobOwner ownership is $identity ($($owner.Name), created $($owner.CreationDate)). Wait for completion or cancel it through the parent before updating."
             }
@@ -235,7 +235,7 @@ function AssertIdleGateway($Entry) {
         $console=Join-Path $env:SystemRoot 'System32\conhost.exe'
         $isConsole=([string]$child.ExecutablePath) -ieq $console -and $child.Name -ieq 'conhost.exe'
         if ($isConsole -and -not @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($child.ProcessId)" -ErrorAction Stop).Count) { continue }
-        throw "Gateway PID $($process.ProcessId) has active child processes. Wait for provider activity to finish, or disconnect MCP manually."
+        throw "Gateway PID $($process.ProcessId) has active child PID $($child.ProcessId). Wait for provider activity to finish, or disconnect MCP manually."
     }
 }
 function GatewaySupportsMaintenance([string]$Gateway) {
@@ -278,21 +278,23 @@ function WaitForMaintenance([object[]]$Entries,[string]$Gateway) {
     try {
         $deadline=[DateTime]::UtcNow.AddSeconds(8)
         do {
-            $ready=$true
+            $pendingPids=@()
             foreach ($entry in $Entries) {
                 $process=Get-CimInstance Win32_Process -Filter "ProcessId = $($entry.Process.ProcessId)" -ErrorAction Stop
                 if (-not $process) { continue }
-                if ($process.CreationDate -ne $entry.Process.CreationDate -or $process.ExecutablePath -ne $entry.Process.ExecutablePath) { throw 'Gateway process identity changed during maintenance.' }
+                if ($process.CreationDate -ne $entry.Process.CreationDate -or $process.ExecutablePath -ne $entry.Process.ExecutablePath) { throw "Gateway process identity changed during maintenance (PID $($process.ProcessId))." }
                 $ackFile=$ackPrefix+$process.ProcessId+'.ack.json'
-                if (-not (Test-Path -LiteralPath $ackFile)) { $ready=$false; continue }
-                try { $ack=Get-Content -LiteralPath $ackFile -Raw -Encoding UTF8 | ConvertFrom-Json }
-                catch { $ready=$false; continue }
-                if ($ack.operationId -ne $id -or $ack.gatewayPid -ne $process.ProcessId) { $ready=$false }
+                if (-not (Test-Path -LiteralPath $ackFile)) { $pendingPids+=[int]$process.ProcessId; continue }
+                try {
+                    $ack=Get-Content -LiteralPath $ackFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($ack -and $ack.operationId -eq $id -and $ack.gatewayPid -eq $process.ProcessId) { continue }
+                } catch { <# Unreadable or partial acknowledgements stay pending. #> }
+                $pendingPids+=[int]$process.ProcessId
             }
-            if ($ready) { break }
+            if (-not $pendingPids.Count) { break }
             Start-Sleep -Milliseconds 150
         } while ([DateTime]::UtcNow -lt $deadline)
-        if (-not $ready) { throw 'Gateway is busy or did not acknowledge maintenance; active jobs and provider calls were left running.' }
+        if ($pendingPids.Count) { throw "Gateway maintenance pending (PID $($pendingPids -join ',')). No shutdown was requested. Finish active work or disconnect MCP before retrying." }
         $request.phase='commit';WriteJsonAtomic $requestFile $request
         $deadline=[DateTime]::UtcNow.AddSeconds(10)
         do {
@@ -300,7 +302,7 @@ function WaitForMaintenance([object[]]$Entries,[string]$Gateway) {
             if (-not $remaining.Count) { break }
             Start-Sleep -Milliseconds 150
         } while ([DateTime]::UtcNow -lt $deadline)
-        if ($remaining.Count) { throw 'Gateway did not exit after committing maintenance; update blocked.' }
+        if ($remaining.Count) { throw "Gateway did not exit (PID $(($remaining | ForEach-Object { $_.Process.ProcessId }) -join ',')). Disconnect MCP before retrying." }
     } finally { }
 }
 function CloseForUpdate($Items) {

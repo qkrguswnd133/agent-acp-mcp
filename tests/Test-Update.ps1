@@ -234,10 +234,14 @@ const root=path.resolve(__dirname,'../..');const request=root+'.maintenance.json
 setInterval(()=>{
   let value;try{value=JSON.parse(fs.readFileSync(request,'utf8'));}catch{return;}
   if(value.schemaVersion!==1||!value.operationId||Date.parse(value.expiresAt)<=Date.now())return;
-  if(process.argv[2]==='busy')return;
+  if(process.argv[2]==='busy'){
+    const incomplete=root+'.maintenance.'+value.operationId+'.'+process.pid+'.ack.json';
+    if(!fs.existsSync(incomplete))fs.writeFileSync(incomplete,'{}');
+    return;
+  }
   if(value.phase==='prepare'){
     const ack=root+'.maintenance.'+value.operationId+'.'+process.pid+'.ack.json';
-    fs.writeFileSync(ack,JSON.stringify({schemaVersion:1,operationId:value.operationId,gatewayPid:process.pid,acknowledgedAt:new Date().toISOString()}));
+    if(!fs.existsSync(ack))fs.writeFileSync(ack,JSON.stringify({schemaVersion:1,operationId:value.operationId,gatewayPid:process.pid,acknowledgedAt:new Date().toISOString()}));
   }else if(value.phase==='commit'){process.exit(0);}
 },100);
 '@
@@ -716,8 +720,10 @@ exit 1
         try {
             Start-Sleep -Milliseconds 350
             Assert-Alive $busy 'Busy gateway fixture did not start.'
-            $blocked=Invoke-Update $f @('-Component','Gateway')
+            $blocked=Invoke-Runner $f
             Assert ($blocked.ExitCode -ne 0) 'Updater committed while a modern gateway was busy.'
+            Assert ($blocked.Result.status -eq 'blocked') "The runner must report pending maintenance as blocked. Got $($blocked.Result.status): $($blocked.Result.message) $($blocked.Output)"
+            Assert ($blocked.Result.message.Contains("PID $($busy.Id)") -and -not $blocked.Result.message.Contains("PID $($idle.Id)")) "Only the missing acknowledgement should be reported: $($blocked.Result.message)"
             Assert-Alive $idle 'Idle gateway was shut down before all peers acknowledged.'
             Assert-Alive $busy 'Busy gateway was terminated.'
             Assert ((Read (PathOf $f.Gateway 'dist/src/index.js')) -eq $entry) 'Gateway changed despite a busy peer.'

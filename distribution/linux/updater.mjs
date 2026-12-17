@@ -117,7 +117,7 @@ export async function acquireLock(stateRoot){
   const identity=await linuxIdentity(process.pid);
   const value={pid:process.pid,identity,createdAt:now()};
   try{await fs.writeFile(lock,JSON.stringify(value),{flag:'wx',mode:0o600});}
-  catch(e){if(e.code!=='EEXIST')throw e;let old;try{old=await readJson(lock);}catch{throw Error('Update lock is unreadable; inspect it before retrying');}let alive=false;try{alive=await linuxIdentity(old.pid)===old.identity;}catch{}if(alive)throw Error('Another update is already running');throw Error(`Stale update lock requires inspection before removal: ${lock}`);}
+  catch(e){if(e.code!=='EEXIST')throw e;let old;try{old=await readJson(lock);}catch{throw Error('Update lock is unreadable; inspect it before retrying');}let alive=false;try{alive=await linuxIdentity(old.pid)===old.identity;}catch{}if(alive)throw Error(`Another update is already running (PID ${old.pid})`);throw Error(`Stale update lock requires inspection before removal: ${lock}`);}
   return async()=>{try{const current=await readJson(lock);if(current.pid===process.pid&&current.identity===identity)await fs.unlink(lock);}catch{}};
 }
 async function maintenance(root,emit,stateRoot){
@@ -140,7 +140,7 @@ async function maintenance(root,emit,stateRoot){
   }
   const file=root+'.maintenance.json';await ensureSafePath(file);
   const before=await scanProcesses(root,stateRoot),operationId=crypto.randomUUID();
-  if(await exists(file)){const old=await readJson(file);if(Date.parse(old.expiresAt)>Date.now())throw Error('Gateway has an active maintenance request');}
+  if(await exists(file)){const old=await readJson(file);if(Date.parse(old.expiresAt)>Date.now())throw Error('Gateway has an active maintenance request'+(Number.isSafeInteger(old.ownerPid)&&old.ownerPid>0?' (owner PID '+old.ownerPid+')':''));}
   const request={schemaVersion:1,platform:'linux',operationId,ownerPid:process.pid,ownerStartedAt:await linuxIdentity(process.pid),requestedAt:now(),expiresAt:new Date(Date.now()+30*60_000).toISOString(),phase:'prepare'};
   await atomicJson(file,request);
   const release=async()=>{try{const current=await readJson(file);if(current.operationId===operationId)await fs.unlink(file);}catch{}for(const p of before)await fs.rm(`${root}.maintenance.${operationId}.${p.pid}.ack.json`,{force:true}).catch(()=>{});};
@@ -148,14 +148,27 @@ async function maintenance(root,emit,stateRoot){
     emit('preparing',null,'Checking Gateway idle state');
     const deadline=Date.now()+5000;
     for(;;){
-      const active=await scanProcesses(root,stateRoot);if(active.some(p=>!before.some(b=>b.pid===p.pid&&b.identity===p.identity)))throw Error('Gateway restarted during update; disconnect MCP and retry');
-      let ready=true;
-      for(const p of active){let ack;try{ack=await readJson(`${root}.maintenance.${operationId}.${p.pid}.ack.json`);}catch{}if(ack?.operationId!==operationId||ack.gatewayPid!==p.pid||ack.gatewayStartedAt!==p.identity)ready=false;}
-      if(ready)break;if(Date.now()>deadline)throw Error('Gateway is busy or does not support safe maintenance; finish jobs and disconnect MCP');await sleep(100);
+      const active=await scanProcesses(root,stateRoot);
+      const restarted=active.find(p=>!before.some(b=>b.pid===p.pid&&b.identity===p.identity));
+      if(restarted)throw Error('Gateway restarted during update (PID '+restarted.pid+'); disconnect MCP and retry');
+      const pending=[];
+      for(const p of active){let ack;try{ack=await readJson(`${root}.maintenance.${operationId}.${p.pid}.ack.json`);}catch{}if(ack?.operationId!==operationId||ack.gatewayPid!==p.pid||ack.gatewayStartedAt!==p.identity)pending.push(p.pid);}
+      if(!pending.length)break;
+      if(Date.now()>deadline)throw Error('No maintenance acknowledgement from Gateway PID '+pending.join(', ')+'. Finish jobs and disconnect MCP before retrying.');
+      await sleep(100);
     }
     await atomicJson(file,{...request,phase:'commit'});
-    const end=Date.now()+10000;while((await scanProcesses(root,stateRoot)).length){if(Date.now()>end)throw Error('Gateway did not exit safely; disconnect MCP and retry');await sleep(100);}
-    return {release,assertIdle:async()=>{if((await scanProcesses(root,stateRoot)).length)throw Error('Gateway restarted during update; disconnect MCP and retry');}};
+    const end=Date.now()+10000;
+    for(;;){
+      const remaining=await scanProcesses(root,stateRoot);
+      if(!remaining.length)break;
+      if(Date.now()>end)throw Error('Gateway did not exit safely (PID '+remaining.map(p=>p.pid).join(', ')+'). Disconnect MCP and retry.');
+      await sleep(100);
+    }
+    return {release,assertIdle:async()=>{
+      const [restarted]=await scanProcesses(root,stateRoot);
+      if(restarted)throw Error('Gateway restarted during update (PID '+restarted.pid+'); disconnect MCP and retry');
+    }};
   }catch(e){await release();throw e;}
 }
 /** Copy legacy state to staging first. Existing unequal files abort without overwriting. */

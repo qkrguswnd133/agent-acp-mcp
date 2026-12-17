@@ -105,10 +105,12 @@ test('maintenance lease and Linux updater locks block without changing them', as
   assert.equal((await f.check()).ready, true); assert.ok(await fs.stat(lock));
   await f.write('update.lock', { pid: 999, identity: 'linux:00000000-0000-0000-0000-000000000000:1:1000' });
   const value = await f.check(); assert.equal(value.ready, false); assert.equal(value.activeOperations[0].status, 'update_lock_requires_release');
+  assert.match(value.reason, /잠금/); assert.match(value.reason, /이전 PID 999/);
 });
 test('unfinished update transactions block and restored transactions pass', async t => {
   const f = await fixture(t); await f.write('updates/transactions/tx.json', { id: 'tx', status: 'failed', recovery: 'failed' });
-  assert.equal((await f.check()).ready, false);
+  const blocked = await f.check();
+  assert.equal(blocked.ready, false); assert.match(blocked.reason, /tx.*복구/); assert.doesNotMatch(blocked.reason, /PID/);
   await f.write('updates/transactions/tx.json', { id: 'tx', status: 'failed', recovery: 'restored' });
   assert.equal((await f.check()).ready, true);
 });
@@ -124,11 +126,71 @@ test('large active summaries stay bounded while preserving readiness decision an
   for (let i = 0; i < 30; i++) await f.write(`jobs/${i}.json`, { job_id: String(i), status: 'running', ownerPid: 55, startedAt: start });
   const value = await f.check([row(55)]); assert.equal(value.ready, false); assert.equal(value.activeJobsCount, 30); assert.equal(value.activeJobs.length, 25); assert.equal(value.truncated, true);
 });
-test('fresh Linux registry busy state blocks, stale process generations are ignored', async t => {
+async function windowsGateway(f, pid, overrides = {}) {
+  const gateway = row(pid, { imageName: 'node.exe', commandLine: `node.exe "${path.join(f.installRoot, 'dist/src/index.js')}"` });
+  await f.write(`gateways/${pid}.json`, {
+    schemaVersion: 1, pid, platform: 'win32', startIdentity: gateway.creationKey.slice('windows:'.length),
+    installRoot: f.installRoot, stateRoot: f.stateRoot, startedAt: birth, updatedAt: start, idle: true, ...overrides
+  });
+  return gateway;
+}
+test('four idle Windows Gateways with old startup snapshots and leaf console hosts are ready', async t => {
+  t.mock.method(Date, 'now', () => Date.parse(start) + 86_400_000);
+  const f = await fixture(t), pids = [4101, 4102, 4103, 4104];
+  const gateways = await Promise.all(pids.map(pid => windowsGateway(f, pid)));
+  const consoles = pids.map(pid => row(pid + 100, { parentPid: pid, createdAt: start, imageName: 'conhost.exe',
+    executablePath: path.join(process.env.SystemRoot || 'C:/Windows', 'System32/conhost.exe') }));
+  const value = await f.check([...gateways, ...consoles], { platform: 'win32' });
+  assert.equal(value.ready, true, value.reason);
+  assert.deepEqual(value.gatewayPids, pids);
+  assert.deepEqual(value.activeOperations, []);
+});
+test('Windows still blocks busy, invalid or unverifiable Gateway records and identifies the PID', async t => {
+  const f = await fixture(t);
+  for (const overrides of [{ idle: false }, { idle: undefined }, { updatedAt: 'invalid' }]) {
+    const gateway = await windowsGateway(f, 4701, overrides);
+    const value = await f.check([gateway], { platform: 'win32' });
+    assert.equal(value.ready, false); assert.match(value.reason, /\b4701\b/);
+  }
+  const gateway = await windowsGateway(f, 4701);
+  const unknown = await f.check([{ ...gateway, creationKey: null }], { platform: 'win32' });
+  assert.equal(unknown.ready, false); assert.match(unknown.reason, /\b4701\b/);
+});
+test('an idle Windows snapshot cannot mask provider children, running jobs or maintenance', async t => {
+  const f = await fixture(t), gateway = await windowsGateway(f, 4701);
+  const check = (...extra) => f.check([gateway, ...extra], { platform: 'win32' });
+  const child = await check(row(5802, { parentPid: gateway.pid, createdAt: start, imageName: 'claude.exe' }));
+  assert.equal(child.ready, false); assert.match(child.reason, /\b4701\b/); assert.match(child.reason, /\b5802\b/);
+  assert.deepEqual(child.activeOperations.map(op => op.status), ['provider_or_cli_activity']);
+  for (const [dir, field] of [['jobs', 'activeJobs'], ['operations', 'activeOperations']]) {
+    const file = await f.write(dir + '/work.json', { status: 'running', ownerPid: gateway.pid, startedAt: start });
+    const value = await check();
+    assert.equal(value.ready, false); assert.equal(value[field][0].ownerPid, gateway.pid);
+    assert.match(value.reason, /\b4701\b/);
+    await fs.unlink(file);
+  }
+  assert.equal((await check()).ready, true);
+});
+test('Linux requires a fresh idle heartbeat within five seconds and ignores reused process generations', async t => {
   const f = await fixture(t), key = 'linux:00000000-0000-0000-0000-000000000000:10:1000';
-  await f.write('gateways/55.json', { pid: 55, startIdentity: key, installRoot: f.installRoot, stateRoot: f.stateRoot, updatedAt: new Date().toISOString(), idle: false });
-  let value = await f.check([row(55, { startIdentity: key })]); assert.equal(value.ready, false); assert.deepEqual(value.gatewayPids, [55]);
-  value = await f.check([row(55, { startIdentity: key.replace(':10:', ':11:') })]); assert.equal(value.ready, true);
+  t.mock.method(Date, 'now', () => Date.parse(start) + 5000);
+  const record = { schemaVersion: 1, platform: 'linux', pid: 55, startIdentity: key, installRoot: f.installRoot,
+    stateRoot: f.stateRoot, startedAt: birth, updatedAt: start, idle: true };
+  const check = (startIdentity = key) => f.check([row(55, {
+    startIdentity, creationKey: startIdentity.slice(0, startIdentity.lastIndexOf(':'))
+  })], { platform: 'linux' });
+  await f.write('gateways/55.json', record);
+  assert.equal((await check()).ready, true);
+  await f.write('gateways/55.json', { ...record, updatedAt: new Date(Date.parse(start) - 1).toISOString() });
+  const stale = await check();
+  assert.equal(stale.ready, false); assert.match(stale.reason, /\b55\b/);
+  assert.equal(stale.activeOperations[0].cause, 'stale_heartbeat');
+  await f.write('gateways/55.json', { ...record, idle: false });
+  const busy = await check();
+  assert.equal(busy.ready, false); assert.deepEqual(busy.gatewayPids, [55]); assert.match(busy.reason, /\b55\b/);
+  assert.equal(busy.activeOperations[0].cause, 'busy');
+  const reused = await check(key.replace(':10:', ':11:'));
+  assert.equal(reused.ready, true); assert.deepEqual(reused.gatewayPids, []);
 });
 test('installation receipt supplies state location when no explicit path was passed', async t => {
   const f = await fixture(t); await f.write('agent-acp-installation.json', { schemaVersion: 1, stateRoot: f.stateRoot }, f.installRoot);

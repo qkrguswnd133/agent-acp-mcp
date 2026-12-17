@@ -132,11 +132,20 @@ try {
     if ($code -eq 0) {
         $result.status='success';$result.message='Installed components updated.'
     } elseif ($output -match 'Automatic rollback was incomplete' -or @($result.backups).Count) { $result.status='rollback_failed';$result.message='Automatic rollback incomplete. Keep Agent Monitor closed; inspect the backup directories and restore the original installation before retrying.' }
-    elseif ($output -match 'in use|busy|did not acknowledge|Unfinished job|active child|maintenance|not exit|restarted') {
+    elseif ($output -match 'in use|busy|did not acknowledge|Unfinished job|active child|maintenance|not exit|restarted|CLI update is in progress') {
         $result.status='blocked';$result.message='Update blocked by an active component. Finish provider jobs and disconnect MCP before retrying.'
-        # Extract only bounded state and filename, never raw provider output.
-        if ($output -match 'Unfinished job \((queued|running|cancelling)\): ([a-zA-Z0-9-]{1,80}\.json)') {
-            $result.message="Update blocked by unfinished job: $($Matches[2]) ($($Matches[1])). Finish or cancel it through its parent before retrying."
+        # Only copy validated identifiers into the result. Do not persist raw process output.
+        $flat=$output -replace '\r?\n\s*',''
+        if ($flat -match 'Unfinished job \((queued|running|cancelling)\): ([a-zA-Z0-9-]{1,80}\.json)') {
+            $result.message="Update blocked by unfinished job: $($Matches[2]) ($($Matches[1]))."
+            if ($flat -match 'Gateway PID (\d{1,10}) ownership') { $result.message+=" Gateway PID $($Matches[1])." }
+            $result.message+=' Finish or cancel it through its parent before retrying.'
+        } elseif ($flat -match '(Gateway maintenance pending|Gateway did not exit|Gateway process identity changed during maintenance|An agent CLI update is in progress) \(PID (\d{1,10}(?:,\d{1,10}){0,20})\)') {
+            $result.message="$($Matches[1]) (PID $($Matches[2])). Finish active work and retry."
+        } elseif ($flat -match 'Gateway PID (\d{1,10}) has active child PID (\d{1,10})') {
+            $result.message="Gateway PID $($Matches[1]) has active child PID $($Matches[2]). Wait for it to finish."
+        } elseif ($flat -match 'Installation is in use \(PID (\d{1,10}),') {
+            $result.message="Installation is in use (PID $($Matches[1])). Disconnect MCP and exit Agent Monitor before retrying."
         }
     }
     elseif ($output -match 'Original installation paths were preserved/restored') { $result.status='rolled_back';$result.message='Update failed; original installations restored.' }

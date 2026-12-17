@@ -1,5 +1,9 @@
 # Linux Gateway installation and updates
 
+## 배포 2.12.1
+
+Linux 패키지에는 Gateway 2.12.0과 업데이트된 설치기가 포함됩니다. 유지보수 요청에 응답하지 않은 Gateway의 PID를 표시합니다. WSL의 유휴 상태 갱신 제한은 5초입니다. Windows Monitor 1.8.0 이하에서 전체 업데이트가 잘못 보류되면 **개별 업데이트 → Windows만 업데이트**를 먼저 실행하고, Monitor 1.8.1이 다시 열리면 전체 업데이트를 실행하세요. 독립 Linux에서는 기존처럼 `agent-acp update`를 사용합니다.
+
 ## Linux 및 WSL 앱 설정
 
 Gateway 2.12.0부터 Linux와 WSL에서 같은 설정 명령을 사용합니다. Windows Monitor에서 WSL을 선택하면 배포판의 기본 사용자가 설치한 `~/.local/bin/agent-acp`를 호출합니다. 중지된 배포판은 명시적으로 시작해야 합니다. WSL이 없다면 Windows만 표시됩니다.
