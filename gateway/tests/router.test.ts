@@ -106,7 +106,8 @@ test('verified tokenless client names resolve, unverified ones still fail closed
 test('provider syntax is auto or explicit comma-separated providers only',()=>{
  assert.deepEqual(parseProviderSpec('auto'),{mode:'auto',requested:[]});
  assert.deepEqual(parseProviderSpec(' grok, claude,grok '),{mode:'explicit',requested:['grok','claude']});
- assert.throws(()=>parseProviderSpec('auto,grok'),/cannot be combined/);assert.throws(()=>parseProviderSpec('gemini'),/Unknown provider/);
+ assert.throws(()=>parseProviderSpec('auto,grok'),/cannot be combined/);assert.throws(()=>parseProviderSpec('unknown-cli'),/Unknown provider/);
+ assert.deepEqual(parseProviderSpec('gemini,agy'),{mode:'explicit',requested:['gemini','agy']});
 });
 
 test('auto random subset is always non-empty and may contain multiple providers',()=>{
